@@ -22,7 +22,7 @@ on:
         default: '1.5.2'
 jobs:
   upload:
-    runs-on: macos-15-intel
+    runs-on: xcode-27
     timeout-minutes: 90
     defaults:
       run:
