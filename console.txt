@@ -1,0 +1,24 @@
+11-29 00:32:09.260  2106  2106 I Capacitor/Console: File:  - Line 2704 - Msg: onscript loading complete
+11-29 00:32:09.402  2106  2106 I Capacitor/Console: File:  - Line 2704 - Msg: onscript loading complete
+11-29 00:32:09.402  2106  2106 I Capacitor/Console: File:  - Line 5799 - Msg: Create CdvPurchase...
+11-29 00:32:09.402  2106  2106 I Capacitor/Console: File:  - Line 5799 - Msg: Create CdvPurchase...
+11-29 00:32:10.516  2106  2106 I Capacitor/Console: File:  - Line 349 - Msg: [object Object]
+11-29 00:32:10.520  2106  2106 I Capacitor/Console: File:  - Line 349 - Msg: [object Object]
+11-29 00:32:10.521  2106  2106 I Capacitor/Console: File:  - Line 349 - Msg: [object Object]
+11-29 00:32:10.526  2106  2106 I Capacitor/Console: File:  - Line 349 - Msg: [object Object]
+11-29 00:32:10.768  2106  2106 I Capacitor/Console: File:  - Line 333 - Msg: undefined
+11-29 00:32:16.314  2106  2106 I Capacitor/Console: File:  - Line 333 - Msg: {"status":"NOT_REQUIRED","isConsentFormAvailable":true,"canRequestAds":true,"privacyOptionsRequirementStatus":"REQUIRED"}
+11-29 00:32:16.314  2106  2106 I Capacitor/Console: File:  - Line 349 - Msg: [object Object]
+11-29 00:32:16.323  2106  2106 W Capacitor/Console: File: https://localhost/native-bridge.js - Line 68 - Msg: store error [object Object]
+11-29 00:32:21.911  2106  2106 I Capacitor/Console: File:  - Line 333 - Msg: undefined
+11-29 00:32:21.911  2106  2106 I Capacitor/Console: File:  - Line 349 - Msg: [object Object]
+11-29 00:32:21.912  2106  2106 I Capacitor/Console: File:  - Line 349 - Msg: [object Object]
+11-29 00:32:25.202  2106  2106 I chromium: [INFO:CONSOLE(1117)] "The jsLoaded GMSG has been sent", source: https://googleads.g.doubleclick.net/mads/static/sdk/native/sdk-core-v40.html (1117)
+11-29 00:32:28.666  2106  2106 I chromium: [INFO:CONSOLE(1110)] "The jsLoaded GMSG has been sent", source: https://googleads.g.doubleclick.net/mads/static/mad/sdk/native/production/sdk-core-v40-impl.js?n=true&lv=sdk_20190107_RC02 (1110)
+11-29 00:32:34.188  2106  2106 I chromium: [INFO:CONSOLE(1117)] "The jsLoaded GMSG has been sent", source: https://googleads.g.doubleclick.net/mads/static/sdk/native/sdk-core-v40.html (1117)
+11-29 00:32:37.601  2106  2106 I Capacitor/Console: File:  - Line 333 - Msg: {"adUnitId":"ca-app-pub-3940256099942544/1033173712"}
+11-29 00:32:39.306  2106  2106 I chromium: [INFO:CONSOLE(478)] "Refused to get unsafe header "X-Afma-Gcache-IsGcacheHit"", source: https://www.gstatic.com/mysidia/5ce6e7161ac3453d7543f07da196ef3f.js?tag=addon/rewarded_video (478)
+11-29 00:32:39.306  2106  2106 I chromium: [INFO:CONSOLE(478)] "Refused to get unsafe header "X-Afma-Gcache-IsGcacheHit"", source: https://www.gstatic.com/mysidia/5ce6e7161ac3453d7543f07da196ef3f.js?tag=addon/rewarded_video (478)
+11-29 00:32:42.886  2106  2106 I Capacitor/Console: File:  - Line 333 - Msg: {"adUnitId":"ca-app-pub-3940256099942544/5224354917"}
+11-29 00:32:47.502  2106  2106 I Capacitor/Console: File:  - Line 349 - Msg: [object Object]
+11-29 00:32:48.013  2106  2106 I Capacitor/Console: File:  - Line 333 - Msg: undefined
