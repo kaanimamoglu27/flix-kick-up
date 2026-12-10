@@ -13,6 +13,8 @@ on:
         default: '1.5.5'
   push:
     branches: ['android-**']
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,8 +23,8 @@ jobs:
       run:
         working-directory: app
     env:
-      APP_VERSION: ${{ inputs.version || '0.0.1' }}
-      BUILD_NUMBER: ${{ github.run_number }}
+      APP_VERSION: ${{ inputs.version || '1.5.5' }}
+      BUILD_NUMBER: ${{ github.run_number }}0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,12 +59,11 @@ jobs:
           set -e
           JKS="$RUNNER_TEMP/upload.jks"; ALIAS="${KS_ALIAS:-upload}"
           if [ -n "$KS" ]; then echo "$KS" | base64 -d > "$JKS"; echo "real=1" >> "$GITHUB_OUTPUT"
+            cd android && ./gradlew --no-daemon bundleRelease -Pandroid.injected.signing.store.file="$JKS" -Pandroid.injected.signing.store.password="$KS_PASS" -Pandroid.injected.signing.key.alias="$ALIAS" -Pandroid.injected.signing.key.password="$KS_PASS"
           else
-            echo "::notice::No signing key secret: the bundle is built with a throwaway key only to check that it compiles, and is not kept."
-            KS_PASS=throwaway-$RANDOM$RANDOM
-            keytool -genkeypair -keystore "$JKS" -storepass "$KS_PASS" -keypass "$KS_PASS" -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 30 -dname "CN=throwaway" >/dev/null 2>&1
+            # no key secret: an unsigned bundle, signed with the upload key outside GitHub (pushed to the branch android-out)
+            cd android && ./gradlew --no-daemon bundleRelease
           fi
-          cd android && ./gradlew --no-daemon bundleRelease -Pandroid.injected.signing.store.file="$JKS" -Pandroid.injected.signing.store.password="$KS_PASS" -Pandroid.injected.signing.key.alias="$ALIAS" -Pandroid.injected.signing.key.password="$KS_PASS"
           ls -la app/build/outputs/bundle/release/
           rm -f "$JKS"
       - uses: actions/upload-artifact@v4
@@ -71,3 +72,13 @@ jobs:
           name: flix-kick-up-google-play-aab
           path: app/android/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
+      - name: Publish the bundle and APK to the branch android-out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          P="$RUNNER_TEMP/pub"; mkdir -p "$P"
+          cp android/app/build/outputs/bundle/release/*.aab "$P/kickup.aab"; cp android/app/build/outputs/apk/debug/*.apk "$P/kickup-debug.apk"
+          echo "Flix Kick Up $APP_VERSION (code $BUILD_NUMBER), commit $GITHUB_SHA" > "$P/INFO.txt"
+          cd "$P" && git init -q -b android-out && git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "Kick Up Android $APP_VERSION ($BUILD_NUMBER)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" android-out
