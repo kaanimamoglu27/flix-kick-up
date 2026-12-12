@@ -25,6 +25,12 @@ Diğer oyunların buradaki eski kopyaları 14 Kasım 2026'da kaldırıldı; kend
 
 Online oyna (hızlı eşleşme ve 6 haneli özel oda, 60 saniyelik 1'e 1 maç) kendi sunucumuzla çalışır: `server/` (Node.js + WebSocket, Render'a `render.yaml` ile kurulur), istemci `online.js`, sunucu adresi tek yerde `online-config.js` (`ONLINE_SERVER_URL`). Adres girilmemişse online düğmesi görünmez, oyunun geri kalanı aynen çalışır. claude.ai hesabı gerekmez. Mağaza web sürümünde test modundadır, gerçek ödeme alınmaz. (Aşağıdaki devir notlarında geçen claude.ai `room` tabanlı online yarışın yerini bu sistem aldı.)
 
+## 1.5.6 (2026-12-12)
+- **Yeni ses ve müzik:** bip sesleri kalktı. Kendi samba müziği (menü ve oyun), seri uzadıkça dolan düzen; top, tamborim, agogo, cuica ve düdük efektleri. Ayarlar'da sesten ayrı **Müzik** düğmesi (TR/EN). Kod: `flix-kick-up.html` içinde `SES` (motor + `KICK_KIT`) ve `SND` (efektler).
+- Duraklatıp çıkınca ya da yeniden başlayınca o turun tüyleri ve rekoru kaybolmuyor.
+- Sonuç ekranının düğmeleri ilk 1 saniye kilitli (top sektirirken yanlış dokunuş reklam/yeni tur açmasın).
+- "Yakında" yazan online satırı kalktı; Android'de ödeme yazısı Google Play diyor; İngilizcede Türkçe kalan iki yazı çevrildi.
+
 # FLIX Kick Up: prototip devir notu
 
 Tek dosyalık tarayıcı prototipi: `flix-kick-up.html`. Bağımlılık yok (yalnızca Google Fonts). Bir tarayıcıda açmak yeterli; telefonda test için herhangi bir statik sunucuya koyun.

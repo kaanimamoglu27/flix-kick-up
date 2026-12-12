@@ -197,6 +197,8 @@ svg { display: block; }
 .about { font-size: 12px; font-weight: 500; color: var(--text-2); line-height: 1.5; margin: 6px 2px; }
 /* Legal / About (opened from Ayarlar) */
 .toggle.link { margin-bottom: 8px; }
+#over .stack, #over .adrow { transition: opacity .2s; }
+#over.wait .stack, #over.wait .adrow { opacity: .45; }
 .toggle.link svg { width: 18px; height: 18px; flex: none; }
 .legal { font-size: 14px; font-weight: 500; line-height: 1.55; }
 .legal h3 { margin: 18px 0 4px; font: 800 15px/1.2 var(--font-display); }
@@ -640,6 +642,7 @@ svg { display: block; }
       </div>
       <div id="setPanel">
         <button class="toggle" id="tSound" aria-pressed="true"><span>Ses</span><i></i></button>
+        <button class="toggle" id="tMusic" aria-pressed="true"><span>Müzik</span><i></i></button>
         <button class="toggle" id="tVibe" aria-pressed="true"><span>Titreşim</span><i></i></button>
         <div class="langrow"><span>Dil</span><div class="seg two" id="langSeg"><button data-lang="tr">Türkçe</button><button data-lang="en">English</button></div></div>
         <button class="toggle link" id="restoreRow" style="display:none"><span>Satın alımları geri yükle</span><svg viewBox="0 0 24 24" fill="none" stroke="#1b1330" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
@@ -648,7 +651,7 @@ svg { display: block; }
         <button class="toggle link" data-legal="terms"><span>Kullanım Koşulları</span><svg viewBox="0 0 24 24" fill="none" stroke="#1b1330" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
         <button class="toggle link" data-legal="licenses"><span>Lisanslar ve Teşekkürler</span><svg viewBox="0 0 24 24" fill="none" stroke="#1b1330" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
         <button class="toggle link" data-legal="about"><span>Hakkında</span><svg viewBox="0 0 24 24" fill="none" stroke="#1b1330" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
-        <p class="about">Flix Kick Up, sürüm 1.5.3.<br>Klavye: A / S / D veya ← ↑ →, P ile mola.<br>Developed by Kaan İmamoğlu &amp; Onat Deniz Şener · Published by FLIX TOYS<br>© 2026 Kaan İmamoğlu &amp; Onat Deniz Şener.<br>flixtoysofficial.com · flixgamestudios.com</p>
+        <p class="about">Flix Kick Up, sürüm 1.5.6.<br>Klavye: A / S / D veya ← ↑ →, P ile mola.<br>Developed by Kaan İmamoğlu &amp; Onat Deniz Şener · Published by FLIX TOYS<br>© 2026 Kaan İmamoğlu &amp; Onat Deniz Şener.<br>flixtoysofficial.com · flixgamestudios.com</p>
       </div>
       <div class="legal" id="privacyPanel">
         <div data-only="tr">
@@ -848,6 +851,198 @@ svg { display: block; }
 </div>
 
 <script>
+/* FLIX SES 2: the small sound engine of the Flix games. It holds no music: every game brings its own instruments (opt.ins),
+   its own songs, metre and signature. Sounds are computed, never sampled; they are built in a Worker so the game never stops for them.
+   const ses = FlixSes({ins: (H) => ({...}), sig: [0, 3, 7], songs: {menu: {...}}});  ses.unlock() on a tap;  ses.play('menu');  ses.hit('bell', ses.deg(4), {v: .3}); */
+(function (root) {
+  'use strict';
+  // everything in LAB runs twice: here (small fallback builds) and inside the Worker, from its own source text
+  function LAB() {
+  const SR = 32000, TAU = Math.PI * 2, hz = (m) => 440 * Math.pow(2, (m - 69) / 12), clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  let rs = 12345; const rnd = () => { rs = (rs * 16807) % 2147483647; return rs / 2147483647 * 2 - 1; };
+  const make = (sec, fn) => { const n = Math.floor(sec * SR), a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = fn(i / SR, i); const f = Math.min(n, 320); for (let i = 0; i < f; i++) a[n - 1 - i] *= i / f; return a; };
+  const norm = (a, p) => { let m = 1e-6; for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i])); const k = (p || 0.9) / m; for (let i = 0; i < a.length; i++) a[i] *= k; return a; };
+  const exp = Math.exp, sin = Math.sin;
+  const lp = (c) => { let y = 0; return (x) => (y += (x - y) * c); };                       // one-pole low-pass, c in 0..1
+  const reson = () => { let a = 0, b = 0; return (x, f, q) => { const g = 2 * sin(Math.PI * Math.min(f, SR / 5) / SR); a += g * b; const h = x - a - b / q; b += g * h; return b / q; }; }; // band-pass (state variable)
+  const table = (h) => { const t = new Float32Array(2049); for (let i = 0; i < 2049; i++) { let s = 0; for (let k = 0; k < h.length; k++) s += h[k] * sin(TAU * (k + 1) * i / 2048); t[i] = s; } return t; };
+  const osc = (t) => { let p = 0; return (f) => { p += f / SR; p -= Math.floor(p); const x = p * 2048, i = x | 0; return t[i] + (t[i + 1] - t[i]) * (x - i); }; };
+  const sawH = (n) => Array.from({length: n}, (_, i) => 1 / (i + 1));
+  // plucked string (Karplus-Strong), two strings per course like a baglama
+  function string(f, sec, damp, dec, bright, cents) {
+    const one = (ff) => { const N = SR / ff - damp, L = Math.ceil(N) + 2, b = new Float32Array(L), soft = lp(bright); for (let i = 0; i < L; i++) b[i] = soft(rnd()); let w = 0, last = 0; return () => { let r = w - N; if (r < 0) r += L; const i = r | 0, fr = r - i, x = b[i] * (1 - fr) + b[(i + 1) % L] * fr, y = (x * (1 - damp) + last * damp) * dec; last = x; b[w] = y; w = (w + 1) % L; return x; }; };
+    const a = one(f), c = one(f * Math.pow(2, cents / 1200)); let d = 0; const q = [];
+    return norm(make(sec, (t, i) => { q.push(c()); if (q.length > 150) q.shift(); d = a() + q[0] * 0.7; return d * Math.min(1, (sec - t) / 0.15); }));
+  }
+  const modal = (f, sec, parts, click) => norm(make(sec, (t) => { let s = 0; for (const [r, a, d] of parts) if (f * r < SR * 0.45) s += a * sin(TAU * f * r * t) * exp(-t * d); return s + (t < 0.006 ? rnd() * click * (1 - t / 0.006) : 0); }));
+  // a voice: a buzzing throat through two moving formants (animals, people)
+  function voice(sec, pitch, f1, f2, rough, breath) {
+    const o = osc(table(sawH(26))), r1 = reson(), r2 = reson(); let jit = 0;
+    return norm(make(sec, (t) => { const u = t / sec; jit += (rnd() - jit) * 0.02; const env = Math.min(1, u * 14) * Math.pow(1 - u, 0.6), x = o(pitch(u) * (1 + jit * rough)) * (rough > 0.5 ? 0.6 + 0.4 * Math.sign(sin(TAU * 55 * t)) : 1) + rnd() * breath; return (r1(x, f1(u), 5) * 1.4 + r2(x, f2(u), 7)) * env; }));
+  }
+  const mix = (a, b) => (u) => a + (b - a) * u, arc = (a, b, c) => (u) => u < 0.4 ? a + (b - a) * u / 0.4 : b + (c - b) * (u - 0.4) / 0.6;
+  const burst = (sec, f, q, dec, sweep) => { const r = reson(); return norm(make(sec, (t) => r(rnd(), f * Math.pow(sweep || 1, t / sec), q) * exp(-t * dec) * Math.min(1, t * 900))); };
+  const drop = (sec, f0, f1, k, dec, click) => { let p = 0; return norm(make(sec, (t) => { p += (f1 + (f0 - f1) * exp(-t * k)) / SR; return Math.tanh(1.6 * sin(TAU * p)) * exp(-t * dec) + (t < 0.004 ? rnd() * click : 0); })); };
+  const add = (n, ...list) => { const a = new Float32Array(n); for (const [b, v, at] of list) { const o = Math.floor((at || 0) * SR); for (let i = 0; i < b.length && i + o < n; i++) a[i + o] += b[i] * v; } return norm(a); };
+
+  // [builder(f), rendered at these midi notes]: the nearest one is re-pitched. No notes: an unpitched sound.
+  const I = {
+    saz: [(f) => string(f, 1.5, 0.28, 0.9965, 0.75, 5), [50, 62, 74]],
+    nylon: [(f) => string(f, 1.6, 0.46, 0.996, 0.35, 2), [45, 57, 69]],
+    koto: [(f) => string(f, 1.8, 0.16, 0.9975, 0.9, 1), [55, 67, 79]],
+    banjo: [(f) => string(f, 0.7, 0.2, 0.986, 1, 3), [55, 67, 79]],
+    marimba: [(f) => modal(f, 0.9, [[1, 1, 5], [3.93, 0.35, 14], [9.2, 0.12, 30]], 0.25), [48, 60, 72, 84]],
+    kalimba: [(f) => modal(f, 1.3, [[1, 1, 3.4], [2.0, 0.1, 5], [5.42, 0.22, 11], [8.9, 0.08, 20]], 0.3), [60, 72, 84]],
+    bell: [(f) => norm(make(1.8, (t) => sin(TAU * f * t + 2.2 * exp(-t * 5) * sin(TAU * f * 3.5 * t)) * exp(-t * 2.6) + 0.3 * sin(TAU * f * 2 * t) * exp(-t * 4))), [72, 84]],
+    glass: [(f) => modal(f, 1.6, [[1, 1, 3], [2.76, 0.5, 5], [5.4, 0.3, 8], [8.9, 0.15, 12]], 0.1), [72, 84]],
+    tine: [(f) => norm(make(1.5, (t) => (sin(TAU * f * t + 1.1 * exp(-t * 3) * sin(TAU * f * t)) + 0.25 * sin(TAU * f * 14 * t) * exp(-t * 18)) * exp(-t * 2.4) * Math.min(1, t * 400))), [48, 60, 72]],
+    whistle: [(f) => { const r = reson(); let p = 0; return norm(make(0.75, (t) => { const u = t / 0.75; p += f * (1 - 0.05 * exp(-t * 45) + 0.009 * sin(TAU * 5.6 * t) * clamp(t * 5 - 0.6, 0, 1)) / SR; return (sin(TAU * p) + 0.12 * sin(TAU * 2 * p) + r(rnd(), f, 9) * 0.5) * Math.min(1, t * 40) * Math.pow(1 - u, 0.7); })); }, [72, 84]],
+    flute: [(f) => { const r = reson(); let p = 0; return norm(make(0.9, (t) => { p += f * (1 + 0.006 * sin(TAU * 5 * t) * clamp(t * 4 - 0.5, 0, 1)) / SR; return (sin(TAU * p) + 0.32 * sin(TAU * 2 * p) + 0.12 * sin(TAU * 3 * p) + r(rnd(), f * 2, 4) * (0.35 + exp(-t * 30))) * Math.min(1, t * 25) * Math.pow(1 - t / 0.9, 0.5); })); }, [67, 79]],
+    brass: [(f) => { const o = osc(table(sawH(16))), o2 = osc(table(sawH(16))), l = [0, 0]; return norm(make(0.7, (t) => { const c = clamp(0.04 + 0.5 * Math.min(1, t * 16) * exp(-t * 4.5), 0, 0.9), x = o(f) + o2(f * 1.005); l[0] += (x - l[0]) * c; l[1] += (l[0] - l[1]) * c; return Math.tanh(l[1]) * Math.min(1, t * 70) * exp(-t * 2.6); })); }, [55, 67]],
+    bass: [(f) => { const o = osc(table(sawH(8))); let l = 0; return norm(make(0.9, (t) => { l += (o(f) - l) * (0.05 + 0.25 * exp(-t * 14)); return Math.tanh(1.5 * (l + 0.8 * sin(TAU * f * t))) * Math.min(1, t * 300) * exp(-t * 2.8); })); }, [33, 45]],
+    acid: [(f) => { const o = osc(table(sawH(22))), r = reson(); return norm(make(0.35, (t) => Math.tanh(1.6 * r(o(f), 300 + 2600 * exp(-t * 16), 3.5) + 0.5 * sin(TAU * f * t)) * exp(-t * 7))); }, [36, 48]],
+    pad: [(f) => { const T = table(sawH(9)), o = [osc(T), osc(T), osc(T)], a = lp(0.16), b = lp(0.16); return norm(make(3.6, (t) => b(a(o[0](f) + o[1](f * 1.006) + o[2](f * 0.9945))) * Math.min(1, t / 0.5) * Math.min(1, (3.6 - t) / 1.4)), 0.7); }, [48, 60]],
+    choir: [(f) => { const T = table(sawH(14)), o = [osc(T), osc(T), osc(T)], r1 = reson(), r2 = reson(); return norm(make(3.6, (t) => { const v = 1 + 0.004 * sin(TAU * 4.7 * t), x = o[0](f * v) + o[1](f * 1.007) + o[2](f * 0.993 * v); return (r1(x, 640, 4) + 0.5 * r2(x, 1080, 6)) * Math.min(1, t / 0.6) * Math.min(1, (3.6 - t) / 1.4); }), 0.7); }, [55, 67]],
+    didge: [(f) => { const o = osc(table(sawH(18))), r = reson(), r2 = reson(); return norm(make(1.9, (t) => { const x = o(f), w = 0.5 + 0.5 * sin(TAU * 2.6 * t); return (sin(TAU * f * t) * 0.7 + r(x, 350 + 700 * w, 5) + r2(x, 1500 + 500 * w, 8) * 0.5) * Math.min(1, t * 12) * Math.min(1, (1.9 - t) * 4); })); }, [36]],
+    // drums and noises
+    kick: [() => drop(0.32, 170, 46, 34, 11, 0.5)], boom: [() => drop(0.9, 110, 34, 16, 4.5, 0.3)], tom: [() => drop(0.4, 190, 92, 16, 9, 0.3)],
+    dum: [() => add(SR * 0.4, [drop(0.4, 130, 72, 40, 9, 0.6), 1], [burst(0.05, 500, 2, 60), 0.25])],
+    tek: [() => add(SR * 0.16, [modal(820, 0.14, [[1, 1, 42], [1.59, 0.7, 50], [2.3, 0.5, 60]], 1), 1], [burst(0.06, 3600, 2, 70), 0.6])],
+    ka: [() => add(SR * 0.12, [modal(1150, 0.1, [[1, 1, 60], [1.7, 0.6, 70]], 1), 0.8], [burst(0.04, 5200, 2, 90), 0.5])],
+    snare: [() => add(SR * 0.26, [drop(0.14, 260, 180, 40, 22, 0.3), 0.6], [burst(0.26, 3800, 0.8, 17), 0.8])],
+    clap: [() => { const b = burst(0.2, 1500, 1.6, 26), c = burst(0.03, 1500, 1.4, 70); return add(SR * 0.25, [c, 0.7, 0], [c, 0.6, 0.011], [c, 0.7, 0.023], [b, 1, 0.034]); }],
+    snap: [() => add(SR * 0.16, [burst(0.14, 2300, 6, 40), 1], [burst(0.02, 5500, 2, 120), 0.6])],
+    hat: [() => { let l = 0; return norm(make(0.06, (t) => { const x = rnd(), y = x - l; l = x; return y * exp(-t * 75); })); }], ohat: [() => { let l = 0; return norm(make(0.32, (t) => { const x = rnd(), y = x - l; l = x; return y * exp(-t * 13); })); }],
+    shaker: [() => { let l = 0; return norm(make(0.1, (t) => { const x = rnd(), y = x - l * 0.8; l = x; return y * sin(Math.PI * t / 0.1); })); }],
+    wood: [() => modal(930, 0.12, [[1, 1, 45], [2.6, 0.4, 70]], 0.4)], wood2: [() => modal(690, 0.14, [[1, 1, 40], [2.6, 0.4, 65]], 0.4)],
+    cow: [() => norm(make(0.3, (t) => Math.tanh(2 * (sin(TAU * 562 * t) + sin(TAU * 845 * t))) * exp(-t * 14)))],
+    anvil: [() => modal(610, 0.9, [[1, 0.6, 7], [2.32, 1, 9], [4.1, 0.7, 12], [6.7, 0.5, 18]], 0.7)],
+    crash: [() => { let l = 0; return norm(make(1.5, (t) => { const x = rnd(), y = x - l * 0.9; l = x; return y * exp(-t * 3.2); })); }],
+    swish: [() => { const r = reson(); return norm(make(0.34, (t) => { const u = t / 0.34; return r(rnd(), 700 + 3000 * u, 1.6) * sin(Math.PI * Math.pow(u, 0.6)); })); }],
+    air: [() => { const r = reson(); return norm(make(0.5, (t) => { const u = t / 0.5; return r(rnd(), 2600 - 1900 * u, 1.3) * sin(Math.PI * u); })); }],
+    riser: [() => { const r = reson(); return norm(make(1.2, (t) => { const u = t / 1.2; return r(rnd(), 300 * Math.pow(14, u), 3) * u * u; })); }],
+    boing: [() => { let p = 0; return norm(make(0.34, (t) => { p += (170 + 330 * (1 - exp(-t * 14)) + 60 * sin(TAU * 21 * t) * exp(-t * 7)) / SR; return (sin(TAU * p) + 0.3 * sin(TAU * 2 * p)) * exp(-t * 9) * Math.min(1, t * 500); })); }],
+    thud: [() => add(SR * 0.24, [drop(0.22, 150, 62, 30, 16, 0.2), 1], [burst(0.1, 420, 1, 35), 0.5])],
+    crack: [() => { const L = []; for (let i = 0; i < 9; i++) L.push([modal(900 + 2600 * Math.abs(rnd()), 0.3, [[1, 1, 18], [1.9, 0.6, 26], [3.1, 0.4, 34]], 0.6), 0.5 + 0.4 * rnd(), Math.abs(rnd()) * 0.13]); L.push([drop(0.25, 220, 60, 22, 13, 0.8), 1, 0]); L.push([burst(0.3, 2600, 0.8, 13), 0.7, 0]); return add(SR * 0.5, ...L); }],
+    fire: [() => { const r = reson(); let g = 0; return norm(make(0.5, (t) => { if (Math.abs(rnd()) > 0.994) g = 1; g *= 0.985; return (r(rnd(), 900, 1) * 0.5 + rnd() * g) * Math.pow(1 - t / 0.5, 1.4); })); }],
+    coin: [() => add(SR * 0.5, [modal(2093, 0.12, [[1, 1, 20], [2.7, 0.4, 30]], 0.3), 0.7], [modal(3136, 0.4, [[1, 1, 9], [2.7, 0.4, 16]], 0.2), 0.8, 0.05])],
+    cash: [() => add(SR * 0.9, [burst(0.05, 2400, 2, 60), 0.6, 0], [burst(0.05, 1500, 2, 60), 0.6, 0.06], [modal(2637, 0.7, [[1, 1, 5], [2.01, 0.6, 7], [3.3, 0.4, 10]], 0.2), 1, 0.11], [modal(2637, 0.6, [[1, 1, 5], [2.01, 0.6, 7]], 0.2), 0.7, 0.2])],
+    gavel: [() => add(SR * 0.5, [modal(410, 0.2, [[1, 1, 26], [2.4, 0.6, 40], [4.7, 0.3, 60]], 1), 1, 0], [drop(0.16, 210, 95, 40, 22, 0.4), 0.7, 0], [modal(410, 0.2, [[1, 1, 26], [2.4, 0.6, 40]], 1), 0.75, 0.17], [drop(0.16, 210, 95, 40, 22, 0.4), 0.5, 0.17])],
+    blast: [() => { const l = lp(0.22); return add(SR * 1.6, [drop(1.2, 160, 28, 9, 3.2, 1), 1], [norm(make(1.6, (t) => l(rnd()) * exp(-t * 3.4))), 0.9], [burst(0.12, 3000, 0.7, 30), 0.6]); }],
+    tock: [() => add(SR * 0.12, [modal(1480, 0.1, [[1, 1, 55], [2.2, 0.5, 80]], 0.8), 1])], tick2: [() => add(SR * 0.12, [modal(1980, 0.1, [[1, 1, 60], [2.2, 0.5, 90]], 0.8), 1])],
+    steam: [() => { const r = reson(); return norm(make(0.7, (t) => r(rnd(), 4200, 0.8) * Math.min(1, t * 20) * Math.pow(1 - t / 0.7, 1.6))); }],
+    crowd: [() => { const r = [reson(), reson(), reson()]; return norm(make(1.8, (t) => { const u = t / 1.8, n = rnd(); return (r[0](n, 620 + 160 * u, 2) + r[1](n, 1150 + 120 * sin(9 * t), 3) * 0.8 + r[2](n, 2600, 2) * 0.35) * Math.min(1, u * 7) * Math.pow(1 - u, 0.8) * (0.85 + 0.15 * sin(TAU * 7 * t)); })); }],
+    // voices
+    cat: [() => voice(0.5, arc(520, 820, 480), arc(500, 1000, 450), arc(1900, 1500, 1000), 0.06, 0.03)], dog: [() => { const b = voice(0.14, arc(260, 330, 170), mix(650, 420), mix(1400, 900), 0.4, 0.25); return add(SR * 0.4, [b, 1, 0], [b, 0.85, 0.19]); }],
+    duck: [() => { const b = voice(0.16, arc(330, 300, 250), mix(950, 750), mix(1900, 1600), 0.8, 0.1); return add(SR * 0.42, [b, 1, 0], [b, 0.8, 0.2]); }], frog: [() => { const b = voice(0.12, mix(120, 210), mix(420, 800), mix(1200, 1700), 0.9, 0.05); return add(SR * 0.4, [b, 0.8, 0], [b, 1, 0.13]); }],
+    roar: [() => voice(0.6, arc(110, 160, 80), arc(400, 750, 350), mix(1300, 800), 1, 0.5)], chick: [() => { const b = voice(0.09, mix(620, 480), mix(1200, 900), mix(2300, 1900), 0.2, 0.05); return add(SR * 0.45, [b, 0.8, 0], [b, 0.8, 0.12], [voice(0.2, arc(600, 820, 560), mix(1300, 1000), mix(2500, 2000), 0.2, 0.05), 1, 0.23]); }],
+    squeak: [() => voice(0.2, arc(760, 1250, 900), mix(1100, 1500), mix(2500, 2900), 0.05, 0.05)], peng: [() => voice(0.34, arc(300, 420, 280), mix(800, 1000), mix(1700, 1500), 0.7, 0.15)],
+    hey: [() => voice(0.3, arc(175, 240, 150), arc(520, 560, 380), arc(1700, 1950, 2200), 0.05, 0.05)], hey2: [() => voice(0.28, arc(270, 350, 240), arc(600, 650, 420), arc(1900, 2150, 2400), 0.04, 0.05)], yay: [() => voice(0.5, arc(330, 560, 430), arc(350, 850, 600), arc(2300, 1500, 2100), 0.04, 0.06)],
+    oh: [() => voice(0.5, mix(250, 150), mix(520, 380), mix(950, 750), 0.04, 0.05)], beep: [() => norm(make(0.3, (t) => sin(TAU * 900 * t + 4 * sin(TAU * 23 * t) * exp(-t * 4)) * exp(-t * 6)))],
+  };
+  return {I, H: {SR, TAU, hz, clamp, rnd, make, norm, exp, sin, lp, reson, table, osc, sawH, string, modal, voice, mix, arc, burst, drop, add}};
+  }
+  const {I: BASE, H} = LAB(), {SR, hz, clamp, rnd, lp} = H;
+  const SC = {maj: [0, 2, 4, 5, 7, 9, 11], min: [0, 2, 3, 5, 7, 8, 10], dor: [0, 2, 3, 5, 7, 9, 10], mix: [0, 2, 4, 5, 7, 9, 10], hic: [0, 1, 4, 5, 7, 8, 10], phr: [0, 1, 3, 5, 7, 8, 10], lyd: [0, 2, 4, 6, 7, 9, 11], har: [0, 2, 3, 5, 7, 8, 11]};
+  const CH = '0123456789abcdefghij';
+
+  root.FlixSes = function (opt) {
+    const I = Object.assign({}, BASE, opt.ins ? opt.ins(H) : {}), SIG = opt.sig || [0, 7, 12];
+    const songs = opt.songs || {}; let C = null, out, musG, duckG, fxG, rev, revM, timer = 0, cur = null, curName = '', step = 0, next = 0, lev = 0.5, levT = 0.5, hush = false, musicOn = opt.music !== false, soundOn = opt.sound !== false, buf = {}, live = 0, last = {}, offline = false;
+    const musVol = opt.musicVol || 0.5, fxVol = opt.fxVol || 0.8;
+    function graph(c) {
+      C = c; buf = {}; const lim = c.createDynamicsCompressor(); lim.threshold.value = -7; lim.knee.value = 5; lim.ratio.value = 14; lim.attack.value = 0.002; lim.release.value = 0.16; lim.connect(c.destination);
+      out = c.createGain(); out.gain.value = 0.9; out.connect(lim); duckG = c.createGain(); duckG.connect(out); musG = c.createGain(); musG.gain.value = offline ? musVol : 0; musG.connect(duckG); fxG = c.createGain(); fxG.gain.value = fxVol; fxG.connect(out);
+      const n = Math.floor(c.sampleRate * (opt.room || 1.2)), ir = c.createBuffer(2, n, c.sampleRate); for (let k = 0; k < 2; k++) { const d = ir.getChannelData(k), l = lp(0.35); for (let i = 0; i < n; i++) d[i] = l(rnd()) * Math.pow(1 - i / n, 3.2); }
+      rev = c.createConvolver(); rev.buffer = ir; const wet = c.createGain(); wet.gain.value = 0.5; rev.connect(wet); wet.connect(out); revM = c.createGain(); revM.gain.value = offline ? musVol : 0; revM.connect(rev);
+    }
+    function ctx() { if (!C) { const A = root.AudioContext || root.webkitAudioContext; if (!A) return null; try { graph(new A()); } catch (e) { C = null; } } return C; }
+    // ---- the workshop: a Worker builds samples; where Workers are not allowed they are built one by one, only in calm moments
+    let shop = null, shopBad = false, pump = 0; const asked = {}, raw = {};
+    function openShop() {
+      if (shop || shopBad || offline) return; try {
+        const src = 'const L=(' + LAB + ')();const I=Object.assign({},L.I,(' + (opt.ins || (() => ({}))) + ')(L.H));onmessage=(e)=>{const [k,n,f]=e.data;try{const a=I[n][0](f);postMessage([k,a],[a.buffer])}catch(x){postMessage([k,null])}}';
+        const u = URL.createObjectURL(new Blob([src], {type: 'text/javascript'})); shop = new Worker(u);
+        shop.onmessage = (e) => { const [k, a] = e.data; if (a) raw[k] = a; };
+        shop.onerror = () => { shop = null; shopBad = true; for (const k in asked) if (!raw[k]) { const q = asked[k]; delete asked[k]; todo.push(q); } slow(); };
+      } catch (e) { shop = null; shopBad = true; }
+    }
+    const order = (n, m) => { const q = near(n, m), k = n + q; if (raw[k] || asked[k]) return; asked[k] = [n, q]; shop.postMessage([k, n, hz(q)]); };
+    const todo = [], near = (name, m) => { const D = I[name]; let q = 0; if (D[1]) { q = D[1][0]; for (const x of D[1]) if (Math.abs(x - m) < Math.abs(q - m)) q = x; } return q; };
+    const ready = (name, m) => !!raw[name + near(name, m)];
+    const slow = () => { if (!pump) pump = setInterval(() => { if (!todo.length) { clearInterval(pump); pump = 0; } else warm(); }, 90); };
+    function warm() { openShop(); if (shop) { while (todo.length) order(...todo.shift()); return; } if (opt.busy && opt.busy()) return; while (todo.length) { const [n, m] = todo.shift(); if (!ready(n, m)) { const q = near(n, m); raw[n + q] = I[n][0](hz(q)); return; } } }
+    function wish(S) { for (const T of S.t) for (const i of [T.i, T.i2]) if (i) { if (!I[i][1]) todo.push([i, 60]); else for (const q of I[i][1]) todo.push([i, q]); } }
+    function sample(name, m) { const D = I[name], note = near(name, m), k = name + note; if (!buf[k]) { const a = raw[k] || (raw[k] = D[0](hz(note))), b = C.createBuffer(1, a.length, SR); b.getChannelData(0).set(a); buf[k] = b; } return [buf[k], D[1] ? Math.pow(2, (m - note) / 12) : 1]; }
+    // v volume, at time, pan -1..1, rv reverb send, len cut the note, rate extra speed, bend end speed factor
+    function note(name, m, o, bus) { const vol = o.v === undefined ? 0.3 : o.v;
+      if (!I[name] || (live > 70 && !offline) || (!offline && !ready(name, m || 60) && (bus === musG || shop || (opt.busy && opt.busy()) ? (bus === fxG && todo.push([name, m || 60]), true) : false))) return; const [b, r] = sample(name, m || 60), t = Math.max(C.currentTime, o.at || 0), s = C.createBufferSource(), g = C.createGain(); s.buffer = b; const rate = r * (o.rate || 1); s.playbackRate.setValueAtTime(rate, t); const d = b.duration / rate, e = o.len ? Math.min(o.len, d) : d;
+      if (o.bend) s.playbackRate.exponentialRampToValueAtTime(rate * o.bend, t + e * 0.9);
+      g.gain.setValueAtTime(vol, t); if (o.len && e < d) { g.gain.setValueAtTime(vol, t + e * 0.75); g.gain.linearRampToValueAtTime(0, t + e + 0.04); }
+      let end = g; if (o.pan && C.createStereoPanner) { end = C.createStereoPanner(); end.pan.value = o.pan; g.connect(end); } s.connect(g); end.connect(bus); const nd = [s, g, end]; if (o.rv) { const w = C.createGain(); w.gain.value = o.rv; end.connect(w); w.connect(bus === musG ? revM : rev); nd.push(w); }
+      live++; s.onended = () => { live--; nd.forEach((x) => { try { x.disconnect(); } catch (e2) {} }); }; s.start(t); if (o.len && e < d) s.stop(t + e + 0.06);
+    }
+    const bars = (S) => S.bars || Math.max(...S.t.map((t) => t.p.length));
+    const chordAt = (S, st) => S.ch[Math.floor(st / (S.beat || 16)) % S.ch.length];
+    function pitch(S, d) { const n = S.scale.length, o = Math.floor(d / n); return S.root + o * 12 + S.scale[d - o * n]; }
+    function doStep(S, st, t, sd) {
+      const bt = S.beat || 16, bar = Math.floor(st / bt), i = st % bt, ch = chordAt(S, st), pass = Math.floor(bar / bars(S)); t += i % 2 ? sd * (S.sw || 0) : 0;
+      for (const T of S.t) {
+        if (lev < (T.l || 0) || lev > (T.L === undefined ? 2 : T.L)) continue; const P = T.p[bar % T.p.length]; if (!P) continue; const c = P[i % P.length]; if (!c || c === '.' || c === ' ') continue;
+        const fade = T.l ? clamp((lev - T.l) * 6 + 0.35, 0, 1) : 1, name = T.i2 && pass % 2 ? T.i2 : T.i, o = {at: t + (offline ? 0 : Math.random() * 0.004), v: T.v * fade * (S.g || 1), pan: T.pan, rv: T.rv, len: T.len ? T.len * sd : 0, bend: T.bend};
+        if (c === 'x' || c === 'o' || c === '-') { o.v *= c === 'x' ? 1 : c === 'o' ? 0.55 : 0.28; note(name, 60, o, musG); continue; }
+        const d = CH.indexOf(c); if (d < 0) continue; o.v *= S.acc ? (S.acc[i % S.acc.length] === 'x' ? 1 : 0.78) : i % 4 ? 0.86 : 1;
+        if (T.k) for (const q of T.k) note(name, pitch(S, ch + q) + (T.o || 0), o, musG); else note(name, pitch(S, (T.c ? ch : 0) + d) + (T.o || 0), o, musG);
+      }
+    }
+    const stepDur = (S) => 60 / (S.bpm * (1 + (S.push || 0) * lev)) / 4;
+    function tick() {
+      if (C && C.state === 'running') warm();
+      if (!C || C.state !== 'running' || !cur || !musicOn || !soundOn || hush) return; lev += (levT - lev) * 0.12;
+      if (next < C.currentTime - 0.3) next = C.currentTime + 0.08; while (next < C.currentTime + 0.22) { const sd = stepDur(cur); doStep(cur, step, next, sd); next += sd; step++; }
+    }
+    const fadeMusic = () => { if (musG && !offline) for (const g of [musG, revM]) g.gain.setTargetAtTime(cur && musicOn && soundOn && !hush ? musVol : 0, C.currentTime, 0.12); };
+    const api = {
+      unlock() { if (!soundOn || hush || !ctx()) return; if (C.state !== 'running') C.resume().catch(() => {}); if (!timer) timer = setInterval(tick, 60); fadeMusic(); },
+      play(name) { if (curName === name) return; curName = name; cur = songs[name] || null; if (cur && typeof cur.scale === 'string') cur.scale = SC[cur.scale]; step = 0; if (cur) { wish(cur); if (opt.fx) for (const f of opt.fx) todo.push([f, 72], [f, 84]); } if (C) { next = C.currentTime + 0.12; fadeMusic(); } },
+      stop() { curName = ''; cur = null; if (C) fadeMusic(); },
+      level(x) { levT = clamp(x, 0, 1); },
+      duck(sec, to) { if (!C) return; const g = duckG.gain, t = C.currentTime; g.cancelScheduledValues(t); g.setTargetAtTime(to === undefined ? 0.3 : to, t, 0.02); g.setTargetAtTime(1, t + (sec || 0.4), 0.18); },
+      setMusic(on) { musicOn = !!on; if (C) fadeMusic(); }, setSound(on) { soundOn = !!on; if (C) { fadeMusic(); if (on) api.unlock(); } },
+      hush(on) { hush = !!on; if (!C) return; fadeMusic(); if (on) C.suspend().catch(() => {}); else if (soundOn) C.resume().catch(() => {}); },
+      // a scale note of what is playing now, on the current chord: effects stay in tune with the music
+      deg(d, oct) { const S = cur || songs[opt.home] || Object.values(songs)[0]; if (typeof S.scale === 'string') S.scale = SC[S.scale]; const k = [0, 2, 4, 5], n = Math.floor(d / 4), r = d - n * 4; return pitch(S, (cur ? chordAt(S, Math.max(0, step - 3)) : 0) + k[r] + n * 7) + (oct || 0) * 12; },
+      hit(name, m, o) { if (!soundOn || hush || !C || C.state !== 'running') return; o = o || {}; const now = C.currentTime, key = name + (m || 0) + (o.t || 0); if (last[key] !== undefined && now - last[key] < 0.03) return; last[key] = now; note(name, m, {...o, at: now + (o.t || 0), rate: (o.rate || 1) * (o.j ? 1 + (Math.random() - 0.5) * o.j : 1)}, fxG); },
+      // this game's own signature; flip plays it backwards (a loss)
+      sig(name, o) { o = o || {}; const S = cur || Object.values(songs)[0], r = S.root + (o.o === undefined ? 12 : o.o), g = o.gap || 0.11; const L = SIG.length - 1, Q = o.flip ? SIG.slice().reverse() : SIG; Q.forEach((s, i) => api.hit(name, r + s, {v: o.v || 0.4, t: (o.t || 0) + (opt.sigT ? opt.sigT[i] : i) * g, rv: 0.35, bend: o.flip && i === L ? 0.94 : 0})); },
+      wrapAds(A) { if (!A || A.__ses) return; A.__ses = 1; for (const k of ['showInterstitial', 'showRewarded', 'interstitial', 'rewarded']) if (typeof A[k] === 'function') { const f = A[k]; A[k] = function () { let r; api.hush(true); try { r = f.apply(this, arguments); } catch (e) { api.hush(false); throw e; } if (r && r.then) r.then(() => api.hush(false), () => api.hush(false)); else api.hush(false); return r; }; } },
+      stats: () => ({built: Object.keys(raw).length, todo: todo.length, shop: !!shop, live, state: C && C.state, song: curName, step, lev, hush, gain: musG && musG.gain.value}), ins: I,
+      // render a song (or a script of effects) into an offline context: used for checking levels and for baking files
+      render(c, name, nbars, level, script) { offline = true; graph(c); lev = levT = level; if (name) { cur = songs[name]; curName = name; if (typeof cur.scale === 'string') cur.scale = SC[cur.scale]; let t = 0.02; for (let s = 0; s < nbars * (cur.beat || 16); s++) { const sd = stepDur(cur); doStep(cur, s, t, sd); t += sd; } } if (script) { const st = C.state; const h = api.hit; api.hit = (n, m, o) => { o = o || {}; note(n, m, {...o, at: 0.01 + (o.t || 0)}, fxG); }; script(api); api.hit = h; } return c.startRendering(); },
+      names: () => Object.keys(I), notes: (n) => I[n][1] || null,
+    };
+    // start building while the player is still looking at the menu: the home song first, then effects, then the rest
+    if (root.document && !opt.lazy) setTimeout(() => { for (const n of [opt.home, 0, ...Object.keys(songs)]) { if (n === 0) { for (const f of opt.fx || []) todo.push([f, 72], [f, 84], [f, 60]); } else if (songs[n]) wish(songs[n]); } warm(); if (!shop) slow(); }, 200);
+    if (root.document && !opt.noHide) document.addEventListener('visibilitychange', () => { if (!C) return; if (document.hidden) C.suspend().catch(() => {}); else if (soundOn && !hush) C.resume().catch(() => {}); });
+    return api;
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+// ---- Kick Up: a samba circle that keeps the ball in the air. Surdo, tamborim, agogo, a laughing cuica; the cavaquinho carries the tune ----
+const KICK_KIT = (() => {
+  const ins = ({make, norm, modal, string, sin, exp, TAU, SR, rnd, lp, reson, osc, table, drop, burst, add}) => ({
+    surdo: [() => drop(.55, 92, 55, 20, 6, .25)], surd2: [() => drop(.3, 120, 78, 24, 14, .25)], tamb: [() => add(SR * .1, [burst(.06, 1700, 3, 60), 1], [modal(620, .08, [[1, 1, 50]], .8), .5])],
+    ago: [(f) => modal(f, .5, [[1, 1, 9], [1.48, .6, 12], [2.9, .3, 20]], .6), [74, 79]], ganza: [() => { const r = reson(); return norm(make(.07, (t) => r(rnd(), 7000, 1.1) * sin(Math.PI * t / .07))); }],
+    cuica: [() => { let p = 0; const r = reson(); return norm(make(.28, (t) => { const u = t / .28; p += (310 + 330 * sin(Math.PI * u)) / SR; return (sin(TAU * p) + .4 * sin(TAU * 2 * p) + .2 * r(rnd(), 900, 4)) * Math.min(1, t * 60) * Math.pow(1 - u, .5); })); }],
+    cava: [(f) => norm(string(f, .7, .2, .988, 1, 2)), [62, 70, 78, 86]], ball: [() => add(SR * .25, [drop(.2, 330, 165, 26, 18, .25), 1], [burst(.04, 1200, 1, 70), .3])],
+  });
+  const roda = [{i: 'surd2', v: .28, p: ['x...............', 'x.......o.......']}, {i: 'surdo', v: .5, p: ['........x.......', '........x.....x.']}, {i: 'ganza', v: .13, pan: .3, p: ['xoxxxoxxxoxxxoxx']}, {i: 'tamb', v: .2, pan: -.35, p: ['x.x..x.x.x.xx.x.', '.x.xx.x.x.x..x.x']}];
+  return {ins, sig: [7, 9, 12, 16], sigT: [0, .75, 1.5, 2.25], home: 'menu', songs: {
+    menu: {g: 2.1, bpm: 92, root: 62, scale: 'maj', bars: 8, ch: [0, 5, 1, 4], t: [roda[0], roda[2], {i: 'cava', v: .15, c: 1, k: [0, 2, 4, 6], pan: -.2, len: 1.6, p: ['x..x..x...x..x..', '..x..x..x..x..x.']}, {i: 'whistle', v: .17, rv: .5, p: ['4..2..4.6...4...', '2...............', '3..1..3.5...3...', '1...............', '4..2..4.6...7...', '9.......7.......', '8..7..5.4...3...', '1...............']}]},
+    game: {bpm: 104, root: 62, scale: 'maj', push: .18, bars: 8, ch: [0, 0, 1, 4, 1, 4, 0, 4], t: [...roda, {i: 'ago', v: .17, pan: .4, l: .3, p: ['0.0..1.1.0..1.1.']}, {i: 'cuica', v: .17, rv: .15, l: .45, p: ['', '..........x.x..x']}, {i: 'cava', v: .14, c: 1, k: [0, 2, 4], pan: -.2, len: 1.2, p: ['x..x..x...x..x..', '..x..x..x..x..x.']}, {i: 'bass', v: .3, c: 1, o: -24, p: ['0.....4.0.....4.']}, {i: 'cava', v: .24, rv: .2, o: 12, p: ['2..2..1.0..1..2.', '4.......2.......', '3..3..2.1..2..3.', '4...............', '5..5..4.3..4..5.', '6.......4.......', '4..2..1.0..1..2.', '0...............']}]},
+  }};
+})();
+</script>
+<script>
 (() => {
   const INK = "#1b1330", PAPER = "#fff4e2";
   // ---------- language: Turkish source strings, English table ----------
@@ -855,7 +1050,7 @@ svg { display: block; }
   try { lang = JSON.parse(localStorage.getItem("fku4.lang")) || "tr"; } catch {}
   if (lang !== "en") lang = "tr";
   const EN = {"Mağaza": "Store", "Tüy paketleri": "Feather packs", "Kampanya": "Special offer", "Başlangıç Paketi": "Starter Pack", "Tek seferlik: 2.500 tüy ve Kristal FLIX": "One time only: 2,500 feathers and the Crystal FLIX", "Bitiyor: ": "Ends in: ", "Reklamsız": "No Ads", "Reklamları ömür boyu kaldırır": "Removes ads forever", "Satın alındı": "Purchased", "Avuç": "Handful", "Kese": "Pouch", "Sandık": "Chest", "Hazine": "Treasure", "Dağ": "Mountain", "Ejderha Hazinesi": "Dragon Hoard", "EN POPÜLER": "MOST POPULAR", "EN İYİ DEĞER": "BEST VALUE", " bonus": " bonus", "Test sürümü: gerçek ödeme alınmaz, butona basınca tüyler hemen eklenir. App Store sürümünde ödeme Apple üzerinden yapılacak.": "Test build: no real payment is taken, feathers are added right away. In the App Store version payment goes through Apple.", "Satın al": "Buy", "Vazgeç": "Cancel", "Satın alımları geri yükle": "Restore purchases", "Gizlilik Seçenekleri": "Privacy Options", "Geri yüklenecek bir şey yok (test sürümü).": "Nothing to restore (test build).", "Teşekkürler! ": "Thanks! ", "Bu test sürümünde gerçek ödeme alınmaz.": "No real payment is taken in this test build.", "Reklamlar kapandı": "Ads removed", "Kampanya bitti": "Offer ended", "Mesafe": "Distance", "30 saniyede en uzun yolu kat et": "Fly as far as you can in 30 seconds", "Orman": "Forest", "Çöl": "Desert", "Lunapark Gecesi": "Funfair Night", "Rastgele rakip": "Random rival", "RASTGELE YARIŞ": "RANDOM RACE", "ARKADAŞINLA YARIŞ": "RACE A FRIEND", "Rakip aranıyor. Biri gelince yarış kendiliğinden başlar.": "Looking for a rival. The race starts by itself when someone joins.", "Çevrimiçi oyuncu: ": "Players online: ", "Rastgele rakiple ya da arkadaşınla yarış": "Race a random rival or a friend", "Online oynayan herkesle eşleşirsin, en uzun uçan kazanır.": "You get matched with anyone playing online, longest flight wins.", "Aramayı bırak": "Stop searching", "direk": "posts", "sn": "s", "Yıldız başına ": "Per star ", "Sıradan": "Common", "Nadir": "Rare", "Epik": "Epic", "Efsane": "Legendary", "Mitik": "Mythic", "Turuncu": "Orange", "Sarı": "Yellow", "Beyaz": "White", "Kırmızı": "Red", "Gök Mavisi": "Sky Blue", "Çimen": "Grass", "Pamuk Şeker": "Cotton Candy", "Gece Moru": "Night Purple", "Türkiye": "Türkiye", "Siyah-Beyaz": "Black-White", "Sarı-Lacivert": "Yellow-Navy", "Sarı-Kırmızı": "Yellow-Red", "Lav": "Lava", "Okyanus": "Ocean", "Buz": "Ice", "Gün Batımı": "Sunset", "Neon": "Neon", "Kristal": "Crystal", "Altın FLIX": "Golden FLIX", "Galaksi": "Galaxy", "Ateş Kuşu": "Firebird", "Ejderha": "Dragon", "Futbol Topu": "Football", "Tenis Topu": "Tennis Ball", "Basketbol Topu": "Basketball", "Plaj Topu": "Beach Ball", "Voleybol Topu": "Volleyball", "İstanbul Akşamı": "Istanbul Evening", "Mahalle Arası": "Neighbourhood", "Yaz Plajı": "Summer Beach", "Gece Maçı": "Night Match", "Kar Tatili": "Snow Holiday", "Yıldız Sahne": "Star Stage", "Kapadokya Sabahı": "Cappadocia Morning", "Boğaz": "Bosphorus", "Uzay": "Space", "Sahne Rengi": "Scene Colour", "Klasik": "Classic", "Lacivert": "Navy", "Pamuk": "Candy", "Gece": "Night", "Altın": "Gold", "Gökkuşağı": "Rainbow", "tr-TR": "en-US", "Uzun tünellerde Sol vuruşla hızlan, içeride az zaman geçir.": "In long tunnels, kick Left to speed up and spend less time inside.", "Yüksek duvarların önünde Sağ vuruş: çok yükselir ama yavaşlatır.": "Before high walls, kick Right: it climbs a lot but slows you down.", "Boşluğun tam ortasından geçersen +5 bonus alırsın.": "Fly through the exact middle of a gap for a +5 bonus.", "Orta vuruş en güvenlisi. Panik anında ortaya dokun.": "The Middle kick is the safest. When in doubt, tap the middle.", "Hareketli boşluklarda acele etme, boşluğun sana gelmesini bekle.": "On moving gaps, don't rush. Let the gap come to you.", "Helikopter yaparken FLIX yavaş düşer. Uzun bir boşlukta tut, puanları topla.": "During a Helicopter the FLIX falls slowly. Hold it in a long gap and rack up points.", "Hareketleri art arda bağla: stil çarpanı x5'e kadar çıkar.": "Chain tricks back to back: the style multiplier goes up to x5.", "Direğe çok yakın geçmek 'Sıyırdın' bonusu verir.": "Passing very close to a post gives a 'Close shave' bonus.", "Dalış çift puan verir ama hızla düşersin. Yüksekten başla.": "A Dive gives double points but you drop fast. Start high.", "Tutarken parmağını kaydırıp hareket değiştir: her geçiş +10.": "While holding, swipe to switch tricks: each switch is +10.", "İki parmakla Kelebek yap: FLIX süzülür, uzun boşluklarda puan topla.": "Use two fingers for a Butterfly: the FLIX glides, great for long gaps.", "Her 10 puan tur sonunda 1 tüy olur. Stil puanı da sayılır.": "Every 10 points becomes 1 feather at the end of a run. Style points count too.", "10 Saniye": "10 Seconds", "20 Saniye": "20 Seconds", "20 saniyede en çok direkten geç": "Pass as many posts as you can in 20 seconds", "10 saniyede en çok direkten geç": "Pass as many posts as you can in 10 seconds", "Akrobat": "Acrobat", "Tek bir hareketi olabildiğince uzun sürdür": "Hold a single trick for as long as you can", "Tüy Avı": "Feather Hunt", "20 saniyede en çok tüy topla": "Collect as many feathers as you can in 20 seconds", "tüy": "feathers", "Bot (kolay)": "Bot (easy)", "Bot (orta)": "Bot (medium)", "Bot (zor)": "Bot (hard)", "Kartal": "Eagle", "Şimşek": "Bolt", "Zıpzıp": "Bouncy", "Oyuncu ": "Player ", "Oyuncu": "Player", "Tam ortadan +5": "Dead centre +5", "Kayan boşluklar!": "Sliding gaps!", " metre!": " metres!", "Sol": "Left", "Orta": "Middle", "Sağ": "Right", "Makas": "Scissors", "Helikopter": "Helicopter", "Geri takla": "Backflip", "Fırıldak": "Spinner", "Dalış": "Dive", "Roket": "Rocket", "Kırbaç": "Whip", "Kelebek": "Butterfly", " savuruş": " swings", " sn": " s", "Geçiş: ": "Switch: ", "Şelale": "Waterfall", "Füze": "Missile", "Uçan Halı": "Flying Carpet", "Kamçı": "Lash", "Havai Fişek": "Firework", "Paraşüt": "Parachute", "Yelpaze": "Fan", "Erken bıraktın": "Released too early", " kombosu! +40": " combo! +40", "Kombo x": "Combo x", " bitti": " ended", "Sıyırdın! +10": "Close shave! +10", "Hareketli boşluklar!": "Moving gaps!", "Yüksek duvarlar!": "High walls!", "Tüneller!": "Tunnels!", " direk!": " posts!", "Süre doldu!": "Time's up!", "Hareket yarıda kaldı": "Trick cut short", "KOMBO x": "COMBO x", "Hazır ol...": "Get ready...", ". Dokun ve başla": ". Tap to start", "3 botla yarış, en uzun uçan kazanır. Dokun ve başla": "Race 3 bots, longest flight wins. Tap to start", "Dokun ve yukarı tırman. Sol ve sağ yön verir": "Tap to climb. Left and right steer", "Kendi hayaletinle yarış. Dokun ve başla": "Race your own ghost. Tap to start", "Dokun ve başla": "Tap to start", "Sola": "Left", "Düz yukarı": "Straight up", "SAĞ": "RIGHT", "Sağa": "Right", "Hızlı atak": "Fast dash", "Dengeli": "Balanced", "Yüksek, fren": "High, brakes", "SÜRE <b>": "TIME <b>", "/3 bot uçuyor": "/3 bots flying", "YÜKSEKLİK <b>": "HEIGHT <b>", " direk": " posts", " rakip uçuyor": " rivals flying", " tüy": " feathers", " · toplam ": " · total ", "YENİ EN İYİ!": "NEW BEST!", "SÜRE DOLDU": "TIME'S UP", "DÜŞTÜN!": "YOU FELL!", " toplandı, ": " collected, ", " puandan": " from points", " yıldızdan": " from stars", " kombodan": " from combo", "YENİ REKOR!": "NEW RECORD!", "En iyi ": "Best ", "Yeni yıldız": "New star", "Sen": "You", "Bot ": "Bot ", "KAZANDIN!": "YOU WON!", ". OLDUN": ". PLACE", " sıralamadan": " from placing", "90+ sn": "90+ s", "YENİ DİKEY REKOR!": "NEW CLIMB RECORD!", "Yükseklik": "Height", " m": " m", "Dikey rekor": "Climb record", " puan": " points", "HAYALETİ GEÇTİN!": "YOU BEAT THE GHOST!", "HAYALET KAZANDI": "GHOST WINS", "Hayaletin": "Your ghost", "ODAYA DÖN": "BACK TO ROOM", "Kilit açıldı: ": "Unlocked: ", "Alabilirsin: ": "You can buy: ", "Sonraki: ": "Next: ", "Dolap": "Wardrobe", "Sahneler": "Scenes", "Borular": "Pipes", "Modlar": "Modes", "Kullanılıyor": "In use", "Senin": "Yours", "Seç": "Select", "Rekor ": "Record ", " yap": " needed", "Al · ": "Buy · ", " tüy daha": " more feathers", "Toplar": "Balls", "FLIX'ler": "FLIXes", "Şu an bunu kullanıyorsun": "You are using this", "Senin, seçmek için dokun": "Yours, tap to select", "Rekorun ": "Your record is ", " yapınca kendiliğinden açılır.": " unlocks it automatically.", "Kilitli · ": "Locked · ", " tüy, sende ": " feathers, you have ", " var": "", "Oyna": "Play", "Online yarış": "Online race", "Nasıl oynanır": "How to play", "Ayarlar": "Settings", "Yarış": "Race", "Direklerin arasından uç, rekorunu kır. Rekor: ": "Fly between the posts and beat your record. Record: ", "Dikey": "Climb", "FLIX'i yukarı sektir, sağa sola yön ver, çubuklara çarpma. Rekor: ": "Bounce the FLIX upward, steer left and right, avoid the bars. Record: ", "Botlara karşı": "Versus bots", "3 botla aynı haritada yarış, en uzun süre uçan kazanır": "Race 3 bots on the same map, longest flight wins", "Kolay": "Easy", "Zor": "Hard", "Hayaletinle yarış": "Race your ghost", "En iyi turun (": "Your best run (", " direk) aynı haritada seninle uçar": " posts) flies the same map with you", "Önce bir Klasik tur oyna, en iyi turun hayaletin olur": "Play a Classic run first, your best run becomes your ghost", "Oda kur ya da arkadaşının koduyla katıl, en uzun uçan kazanır": "Create a room or join a friend's code, longest flight wins", "Meydan okumalar": "Challenges", ". En iyi: ": ". Best: ", " · yıldız başına ": " · per star ", "Oda kodu en az 3 harf olmalı.": "Room code needs at least 3 letters.", "Odaya bağlanıyor...": "Connecting to room...", "Odaya bağlanılamadı (": "Couldn't join the room (", "). Biraz sonra tekrar dene.": "). Try again in a moment.", "hâlâ uçuyor": "still flying", "SEN DÜŞTÜN, YARIŞ SÜRÜYOR": "YOU FELL, RACE GOES ON", ", 60 birincilikten": ", 60 for first place", "Herkes aynı haritada aynı anda başlar. Rakiplerin yarı saydam görünür. En uzun süre uçan kazanır.": "Everyone starts the same map at the same time. Rivals appear see-through. Longest flight wins.", " (sen)": " (you)", "yarışta": "racing", "hazır": "ready", "bekliyor": "waiting", "Rakip bekleniyor. Arkadaşın oyunu açıp Online yarış'tan bu kodla katılsın.": "Waiting for a rival. Ask your friend to open the game and join from Online race with this code.", "Hazırım ✓ (iptal)": "Ready ✓ (cancel)", "Hazırım": "I'm ready", "Herkes hazır olunca yarış 3 saniye içinde başlar.": "When everyone is ready, the race starts in 3 seconds.", "Rakip gelince ve hazır olunca başlar.": "Starts when a rival joins and is ready.", "Odadan çık": "Leave room", "BAŞLA!": "GO!", "REKOR": "RECORD", "TÜY": "FEATHERS", "STİL": "STYLE", "SOL": "LEFT", "TUT: MAKAS": "HOLD: SCISSORS", "ORTA": "MIDDLE", "TUT: HELİKOPTER": "HOLD: HELICOPTER", "TUT: GERİ TAKLA": "HOLD: BACKFLIP", "OYNA": "PLAY", "YENİ": "NEW", "Nasıl?": "How?", "NEREDEN VURURSAN ÖYLE UÇAR": "WHERE YOU KICK DECIDES HOW IT FLIES", "Alçak ve hızlı, uzun boşluklar için": "Low and fast, for long gaps", "Düz yukarı, kontrollü": "Straight up, controlled", "Çok yüksek ama yavaşlatır": "Very high but slows you down", "Basılı tut:": "Hold:", "FLIX havada hareket yapar, stil puanı toplar. Tutarken vuramazsın, zamanında bırak!": "the FLIX does a trick in the air and earns style points. You can't kick while holding, let go in time!", "HAVADA HAREKETLER": "AIR TRICKS", "↑ Kaydır": "↑ Swipe", "Fırıldak: döner ve yükselir": "Spinner: spins and rises", "↓ Kaydır": "↓ Swipe", "Dalış: hızlı düşer, çift puan": "Dive: drops fast, double points", "→ Kaydır": "→ Swipe", "Roket: ileri fırlar": "Rocket: shoots forward", "← Kaydır": "← Swipe", "Kırbaç: kuyruk savurur": "Whip: swings the tail", "İki parmak": "Two fingers", "Kelebek: süzülür, saniye başına puan": "Butterfly: glides, points per second", "Tutarken yön değiştir": "Switch while holding", "Geçiş: hareketleri bağla, her geçiş +10": "Switch: link tricks, +10 per switch", "Kombo": "Combo", "Hareketleri 2,5 saniye içinde art arda yap, her biri +5 daha fazla verir. FLIX'in üstündeki çubuk bitmeden devam et. Fırıldak sonra Dalış (Şelale) ya da Makas sonra Roket (Füze) gibi özel ikililer +40.": "Do tricks within 2.5 seconds of each other and each one gives +5 more. Keep going before the bar above the FLIX runs out. Special pairs like Spinner then Dive (Waterfall) or Scissors then Rocket (Missile) give +40.", "TÜY VE KİLİTLER": "FEATHERS AND UNLOCKS", "Boşluklardaki altın tüyleri topla. Tur sonunda her 10 puan da 1 tüy olur. Tüylerle Dolap'tan yeni FLIX'ler ve toplar, Sahneler'den yeni arka planlar al. Bazıları sadece rekorla açılır.": "Collect the golden feathers in the gaps (each is worth 2). Every 10 points also becomes 1 feather at the end of a run. Spend feathers on new FLIXes and balls in the Wardrobe, scenes and pipe colours. Some only unlock with a record.", "Ses": "Sound", "Titreşim": "Vibration", "Dil": "Language", "Klavye: A / S / D veya ← ↑ →, P ile mola.": "Keyboard: A / S / D or ← ↑ →, P to pause.", "MOLA": "PAUSED", "DEVAM": "RESUME", "Baştan": "Restart", "Menü": "Menu", "Rekor": "Record", "Direk": "Posts", "En iyi kombo": "Best combo", "TEKRAR": "AGAIN", "Flix Kick Up oyun alanı": "Flix Kick Up play area", "Duraklat": "Pause", "FLIX logosu, dokun ve sektir": "FLIX logo, tap to bounce", "Geri": "Back", "SEÇİLİ": "EQUIPPED", "BAŞLA": "START", "AÇ": "OPEN", "ADIN": "YOUR NAME", "Oda kur": "Create room", "YA DA KODLA KATIL": "OR JOIN WITH A CODE", "Katıl": "Join", "ODA KODU, ARKADAŞINA SÖYLE": "ROOM CODE, TELL YOUR FRIEND", "Tek başına": "Solo", "Rekorunu kır": "Beat your record", "Direklerin arasından uç": "Fly between the posts", "Yukarı tırman": "Climb up", "Botlara ya da arkadaşına karşı": "Against bots or a friend", "Yıldız topla, yıldız başına ": "Earn stars, per star ", "En iyi: ": "Best: ", "PUAN": "POINTS", " puan, ": " points, ", " saniye!": " seconds!", "Süreli çarpan! ": "Timed multiplier! ", "Flix Kick Up, prototip sürüm 11.": "Flix Kick Up, prototype version 11.", "Türkçe": "Türkçe", "English": "English", "SÜRE": "TIME"};
-  Object.assign(EN, { "ONLINE OYNA": "PLAY ONLINE", "Online oyna": "Play online", "Hızlı eşleşme ya da arkadaşınla özel oda, 60 saniyelik maç": "Quick match or a private room with a friend, 60-second match", "Online oyun şu an kullanılamıyor. Tek oyunculu modlar her zaman çalışır.": "Online play isn't available right now. Single player modes always work.", "Sunucuya bağlanıyor...": "Connecting to the server...", "Sunucuya ulaşılamadı. İnternetini kontrol et ya da biraz sonra tekrar dene.": "Couldn't reach the server. Check your internet or try again in a moment.", "HIZLI EŞLEŞME": "QUICK MATCH", "Hızlı eşleşme": "Quick match", "Online oynayan biriyle eşleşirsin.": "You get paired with someone playing online.", "ÖZEL ODA": "PRIVATE ROOM", "Oda oluştur": "Create room", "ODA KODUYLA KATIL": "JOIN WITH A ROOM CODE", "Rakip aranıyor...": "Looking for an opponent...", "Aramayı bırak": "Stop searching", "ODA KODU, ARKADAŞINA SÖYLE": "ROOM CODE, TELL YOUR FRIEND", "Rakip bekleniyor. Arkadaşın Online oyna > Oda koduyla katıl'dan bu kodu girsin.": "Waiting for an opponent. Your friend enters this code under Play online > Join with a room code.", "Rakip bulundu!": "Opponent found!", "bağlantı bekleniyor": "reconnecting", "İkiniz de hazır olunca maç 3 saniye içinde başlar. 60 saniyede en çok puanı yapan kazanır, düşersen kaldığın yerden devam edersin.": "When you're both ready the match starts in 3 seconds. Most points in 60 seconds wins; if you fall you carry on where you were.", "Oda bulunamadı. Kodu kontrol et.": "Room not found. Check the code.", "Oda dolu.": "The room is full.", "Oda kodu 6 haneli olmalı.": "The room code has 6 digits.", "Zaten bir odadasın.": "You're already in a room.", "Rakip artık odada değil.": "Your opponent isn't in the room any more.", "Rakip oyundan ayrıldı": "Your opponent left the game", "Bağlantı kesildi": "Connection lost", "BAĞLANTI KESİLDİ": "CONNECTION LOST", "Yeniden bağlanıyor...": "Reconnecting...", "● bağlı": "● online", "Bağlantı: ": "Connection: ", "çevrimiçi": "online", "bağlanıyor": "connecting", "kopuk": "offline", "SEN": "YOU", "Rakip": "Opponent", "KAYBETTİN": "YOU LOST", "BERABERE": "DRAW", "TEKRAR OYNA": "PLAY AGAIN", "RAKİP BEKLENİYOR...": "WAITING FOR OPPONENT...", "RAKİP AYRILDI": "OPPONENT LEFT", "Rakip tekrar oynamak istiyor!": "Your opponent wants a rematch!", "Rakip tekrar oynamak istiyor mu, bekleniyor.": "Waiting to see if your opponent wants a rematch.", "Sonuç alınamadı.": "No result received.", "oyundan ayrıldı": "left the game", "Online menü": "Online menu", ", 60 galibiyetten": ", 60 for the win", "Yakında": "Soon", "Online yarış yakında geliyor": "Online racing is coming soon", "Satın alma tamamlanmadı.": "Purchase not completed.", "Ödemeler Apple hesabın üzerinden yapılır.": "Payments are made through your Apple account.", "Satın alımlar geri yüklendi.": "Purchases restored.", "Flix Kick Up, sürüm 1.5.3.": "Flix Kick Up, version 1.5.3.", "Satın alma sürüyor...": "Purchase in progress...", "TEK SEFER": "ONE TIME", "▶ REKLAM": "▶ AD", "REKLAM": "AD", "Kaldığın yerden devam": "Keep going", "Tüyleri 2 katına çıkar": "Double your feathers", "Tüyleri {n} katına çıkar": "Multiply your feathers x{n}", "Reklam yükleniyor...": "Loading the ad...", "Reklam şu an hazır değil, biraz sonra tekrar dene.": "No ad is ready right now, try again in a moment.", "Ödül için reklamı sonuna kadar izle.": "Watch the ad to the end to get the reward.", "Geri yüklenecek bir satın alım bulunamadı.": "No purchases to restore.", "Mağazaya şu an ulaşılamıyor.": "The store can't be reached right now.", "Gerçek FLIX'i dene!": "Try the real FLIX!", "Ayağınla sektir, arkadaşlarınla oyna. Kick it, Flick it, Flix it!": "Kick it with your foot, play with friends. Kick it, Flick it, Flix it!", "FLIX'i incele": "See FLIX", "Kapat": "Close", "Dokun ve devam et": "Tap to keep going", " reklamdan": " from the ad", "Ara reklamları kaldırır, ödüllü reklamlar isteğe bağlı kalır": "Removes the ads between runs; reward ads stay optional" });
+  Object.assign(EN, { "ONLINE OYNA": "PLAY ONLINE", "Online oyna": "Play online", "Hızlı eşleşme ya da arkadaşınla özel oda, 60 saniyelik maç": "Quick match or a private room with a friend, 60-second match", "Online oyun şu an kullanılamıyor. Tek oyunculu modlar her zaman çalışır.": "Online play isn't available right now. Single player modes always work.", "Sunucuya bağlanıyor...": "Connecting to the server...", "Sunucuya ulaşılamadı. İnternetini kontrol et ya da biraz sonra tekrar dene.": "Couldn't reach the server. Check your internet or try again in a moment.", "HIZLI EŞLEŞME": "QUICK MATCH", "Hızlı eşleşme": "Quick match", "Online oynayan biriyle eşleşirsin.": "You get paired with someone playing online.", "ÖZEL ODA": "PRIVATE ROOM", "Oda oluştur": "Create room", "ODA KODUYLA KATIL": "JOIN WITH A ROOM CODE", "Rakip aranıyor...": "Looking for an opponent...", "Aramayı bırak": "Stop searching", "ODA KODU, ARKADAŞINA SÖYLE": "ROOM CODE, TELL YOUR FRIEND", "Rakip bekleniyor. Arkadaşın Online oyna > Oda koduyla katıl'dan bu kodu girsin.": "Waiting for an opponent. Your friend enters this code under Play online > Join with a room code.", "Rakip bulundu!": "Opponent found!", "bağlantı bekleniyor": "reconnecting", "İkiniz de hazır olunca maç 3 saniye içinde başlar. 60 saniyede en çok puanı yapan kazanır, düşersen kaldığın yerden devam edersin.": "When you're both ready the match starts in 3 seconds. Most points in 60 seconds wins; if you fall you carry on where you were.", "Oda bulunamadı. Kodu kontrol et.": "Room not found. Check the code.", "Oda dolu.": "The room is full.", "Oda kodu 6 haneli olmalı.": "The room code has 6 digits.", "Zaten bir odadasın.": "You're already in a room.", "Rakip artık odada değil.": "Your opponent isn't in the room any more.", "Rakip oyundan ayrıldı": "Your opponent left the game", "Bağlantı kesildi": "Connection lost", "BAĞLANTI KESİLDİ": "CONNECTION LOST", "Yeniden bağlanıyor...": "Reconnecting...", "● bağlı": "● online", "Bağlantı: ": "Connection: ", "çevrimiçi": "online", "bağlanıyor": "connecting", "kopuk": "offline", "SEN": "YOU", "Rakip": "Opponent", "KAYBETTİN": "YOU LOST", "BERABERE": "DRAW", "TEKRAR OYNA": "PLAY AGAIN", "RAKİP BEKLENİYOR...": "WAITING FOR OPPONENT...", "RAKİP AYRILDI": "OPPONENT LEFT", "Rakip tekrar oynamak istiyor!": "Your opponent wants a rematch!", "Rakip tekrar oynamak istiyor mu, bekleniyor.": "Waiting to see if your opponent wants a rematch.", "Sonuç alınamadı.": "No result received.", "oyundan ayrıldı": "left the game", "Online menü": "Online menu", ", 60 galibiyetten": ", 60 for the win", "Yakında": "Soon", "Online yarış yakında geliyor": "Online racing is coming soon", "Satın alma tamamlanmadı.": "Purchase not completed.", "Ödemeler Apple hesabın üzerinden yapılır.": "Payments are made through your Apple account.", "Satın alımlar geri yüklendi.": "Purchases restored.", "Flix Kick Up, sürüm 1.5.6.": "Flix Kick Up, version 1.5.6.", "Satın alma sürüyor...": "Purchase in progress...", "TEK SEFER": "ONE TIME", "Müzik": "Music", "Ankara Ayazı": "Ankara Frost", "Ödemeler Google Play hesabın üzerinden yapılır.": "Payments are made through your Google Play account.", "▶ REKLAM": "▶ AD", "REKLAM": "AD", "Kaldığın yerden devam": "Keep going", "Tüyleri 2 katına çıkar": "Double your feathers", "Tüyleri {n} katına çıkar": "Multiply your feathers x{n}", "Reklam yükleniyor...": "Loading the ad...", "Reklam şu an hazır değil, biraz sonra tekrar dene.": "No ad is ready right now, try again in a moment.", "Ödül için reklamı sonuna kadar izle.": "Watch the ad to the end to get the reward.", "Geri yüklenecek bir satın alım bulunamadı.": "No purchases to restore.", "Mağazaya şu an ulaşılamıyor.": "The store can't be reached right now.", "Gerçek FLIX'i dene!": "Try the real FLIX!", "Ayağınla sektir, arkadaşlarınla oyna. Kick it, Flick it, Flix it!": "Kick it with your foot, play with friends. Kick it, Flick it, Flix it!", "FLIX'i incele": "See FLIX", "Kapat": "Close", "Dokun ve devam et": "Tap to keep going", " reklamdan": " from the ad", "Ara reklamları kaldırır, ödüllü reklamlar isteğe bağlı kalır": "Removes the ads between runs; reward ads stay optional" });
   // inside the iPhone app (Capacitor) real purchases and haptics go through native-bridge.js
   const NATIVE_APP = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   const L = (s) => lang === "en" && EN[s] != null ? EN[s] : s;
@@ -990,7 +1185,7 @@ svg { display: block; }
 
   let best = store.get("fku3.best", 0);
   let coins = store.get("fku2.coins", 0);
-  const settings = Object.assign({ sound: true, vibe: true }, store.get("fku4.settings", {}));
+  const settings = Object.assign({ sound: true, music: true, vibe: true }, store.get("fku4.settings", {}));
   // migrate the old skin index (v1) into ids
   const oldSkin = store.get("fku2.skin", null);
   const owned = new Set(store.get("fku4.owned", []));
@@ -1737,22 +1932,37 @@ svg { display: block; }
   try { document.fonts && document.fonts.ready.then(() => { layerCache = {}; thumbCache.clear(); thumbsDirty = true; }); } catch {}
 
   // ---------- audio ----------
-  let ac = null;
-  function beep(freq, dur, type = "triangle", vol = 0.14, slide = 1.6) {
-    if (!settings.sound) return;
-    try {
-      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
-      if (ac.state !== "running" && !document.hidden) ac.resume();
-      const o = ac.createOscillator(), g = ac.createGain();
-      o.type = type; o.frequency.setValueAtTime(freq, ac.currentTime);
-      o.frequency.exponentialRampToValueAtTime(freq * slide, ac.currentTime + dur);
-      g.gain.setValueAtTime(vol, ac.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
-      o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + dur);
-    } catch {}
-  }
+  // music and effects: the samba kit above (KICK_KIT). Every effect is played by the instruments of this game's own band.
+  const SES = FlixSes(Object.assign({ music: settings.music, sound: settings.sound, musicVol: 0.5, busy: () => S.mode === "play",
+    fx: ["ball", "tamb", "ago", "cuica", "cava", "surd2", "surdo", "whistle", "swish", "coin", "thud", "crowd"] }, KICK_KIT));
+  if (window.FlixAds) SES.wrapAds(window.FlixAds);
+  for (const ev of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) document.addEventListener(ev, () => { if (SES.stats().state !== "running") SES.unlock(); }, { capture: true, passive: true });
+  SES.play("menu"); SES.level(0.4);
+  const ref = (n) => { for (let i = 0; i < n; i++) SES.hit("whistle", 86, { v: 0.3, t: i * 0.17, len: i === n - 1 ? 0.3 : 0.09 }); };   // the referee
+  const SND = {
+    tap: () => SES.hit("tamb", 60, { v: 0.32 }),
+    pick: () => SES.hit("ago", SES.deg(2, 1), { v: 0.2 }),
+    start: () => ref(1),
+    // the ball: low and dull on the left, light and high on the right
+    kick(zone) { SES.hit("ball", 60, { v: 0.5, rate: [0.86, 1, 1.18][zone], j: 0.06 }); },
+    home() { SES.hit("ball", 60, { v: 0.42, j: 0.1 }); SES.hit("cuica", 60, { v: 0.14, rate: 1.15, t: 0.04 }); },
+    gate(n) { SES.hit("ago", SES.deg(n % 4, 1), { v: 0.17 }); },
+    centre() { SES.hit("ago", SES.deg(2, 1), { v: 0.22 }); SES.hit("ago", SES.deg(4, 1), { v: 0.24, t: 0.08 }); },
+    shave() { SES.hit("swish", 60, { v: 0.3, rate: 1.3 }); SES.hit("cuica", 60, { v: 0.2, rate: 1.4 }); },
+    feather: () => SES.hit("coin", 60, { v: 0.15, j: 0.05 }),
+    trick(chained) { SES.hit("cuica", 60, { v: 0.24, rate: chained ? 1.2 : 0.95 }); },
+    turn(n) { SES.hit("tamb", 60, { v: 0.26, rate: 1 + Math.min(n, 6) * 0.07 }); SES.hit("cava", SES.deg(Math.min(n, 8), 1), { v: 0.16, len: 0.12 }); },
+    whip: () => SES.hit("swish", 60, { v: 0.24, rate: 1.5, j: 0.1 }),
+    bank(combo) { for (let k = 0; k < 3; k++) SES.hit("cava", SES.deg(k + Math.min(combo, 5), 1), { v: 0.24, t: k * 0.06, len: 0.3 }); SES.hit("surd2", 60, { v: 0.3 }); },
+    named() { SES.hit("crowd", 60, { v: 0.3 }); SES.hit("cuica", 60, { v: 0.28, rate: 1.1 }); SES.hit("cuica", 60, { v: 0.28, rate: 1.4, t: 0.2 }); },
+    crash() { SES.duck(0.9, 0.2); SES.hit("thud", 60, { v: 0.6 }); SES.hit("cuica", 60, { v: 0.34, rate: 0.8, bend: 0.55, t: 0.1 }); SES.hit("cuica", 60, { v: 0.28, rate: 0.62, bend: 0.5, t: 0.36 }); },
+    time() { SES.duck(0.9, 0.3); ref(3); },
+    count: (last) => SES.hit("ago", last ? 86 : 79, { v: 0.3 }),
+    go: () => ref(2),
+    win() { SES.duck(0.8, 0.35); SES.sig("cava", { v: 0.36, o: 12 }); SES.hit("crowd", 60, { v: 0.26, t: 0.1 }); },
+    lose() { SES.sig("cava", { v: 0.2, o: 12, flip: 1 }); },
+  };
   const buzz = (ms) => { if (!settings.vibe) return; try { if (window.FlixNative && FlixNative.haptic) FlixNative.haptic(Array.isArray(ms) ? Math.max(...ms) : ms); else if (navigator.vibrate) navigator.vibrate(ms); } catch {} };
-  const jingle = () => { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.14, "square", 0.07, 1), i * 90)); };
 
   // ---------- FLIX sprite ----------
   const R = () => Math.max(17, Math.min(24, W * 0.052));
@@ -1875,7 +2085,7 @@ svg { display: block; }
     banner(L("Süreli çarpan! ") + "x" + k);
     S.texts.push({ s: "x" + k + " " + L("PUAN"), x: sx, y: sy - R() * 2, life: 1.3, size: 26, c: k === 4 ? "#ff4fd8" : "#ffc20e" });
     burst(sx, sy, reduce ? 8 : 30, k === 4 ? ["#ff4fd8", "#fff", "#7b4dff"] : ["#ffc20e", "#fff", "#e22511"]);
-    jingle(); buzz(25);
+    SND.win(); buzz(25);
     const pc = $("powChip"); pc.classList.toggle("x4", k === 4); pc.hidden = true; void pc.offsetWidth; pc.hidden = false; $("powK").textContent = "x" + k;
   }
   function drawPow(c, k, t) {
@@ -1935,8 +2145,8 @@ svg { display: block; }
         o.passed = true; S.gates++; S.gateTimes.push(Math.round(S.rt * 100) / 100);
         const centred = Math.abs(S.x - o.cx) < o.gw * 0.16;
         addScore(10 + (centred ? 5 : 0));
-        if (centred) { S.perfect++; S.texts.push({ s: L("Tam ortadan +5"), x: S.x, y: S.y - S.camY - r * 1.8, life: 1, size: 18, c: "#ffc20e" }); beep(940, 0.12, "sine", 0.15); }
-        else beep(720, 0.06, "sine", 0.1);
+        if (centred) { S.perfect++; S.texts.push({ s: L("Tam ortadan +5"), x: S.x, y: S.y - S.camY - r * 1.8, life: 1, size: 18, c: "#ffc20e" }); SND.centre(); }
+        else SND.gate(S.gates);
         if (S.gates === 4) banner(L("Kayan boşluklar!"));
         if (S.gates > 0 && S.gates % 20 === 0) banner(Math.round(S.climb / U * 10) + L(" metre!"));
       }
@@ -1948,7 +2158,7 @@ svg { display: block; }
         if (f.pw) { powerUp(f.pw, f.x, f.y - S.camY); continue; }
         S.got++; $("hudCoins").textContent = S.got * 2;
         burst(f.x, f.y - S.camY, reduce ? 4 : 10, ["#ffc20e", PAPER, "#e22511"]);
-        beep(1180, 0.07, "square", 0.06, 1.3);
+        SND.feather();
       }
     }
     if (S.y > floor) { if (S.gates === 0) { S.y = floor; S.vy = Math.min(0, S.vy); } else return crash(); }
@@ -2080,7 +2290,7 @@ svg { display: block; }
     S.trick = { key, ang: 0, turns: 0, swings: 0, time: 0, lastSide: 0, baseAng: S.ang, chained: !!chained };
     const el = $("trick"); el.hidden = false;
     el.innerHTML = (chained ? L("Geçiş: ") : "") + TRICKS[key].name + "<small>" + trickLabel(S.trick) + "</small>";
-    beep(330 + (chained ? 200 : 0), 0.15, "sine", 0.08, 2);
+    SND.trick(chained);
   }
   // combos: tricks landed one after another (within COMBO_WIN seconds) stack up; some pairs have names
   const COMBO_WIN = 2.5;
@@ -2100,7 +2310,7 @@ svg { display: block; }
     S.lastKey = tk.key;
     const bonus = (tk.chained ? 10 : 0) + (S.combo - 1) * 5 + (named ? 40 : 0);
     const pts = (base + bonus) * S.mult;
-    if (named) { banner(named + L(" kombosu! +40")); beep(1240, 0.18, "square", 0.08, 1.2); }
+    if (named) { banner(named + L(" kombosu! +40")); SND.named(); }
     if (S.combo > S.bestCombo) S.bestCombo = S.combo;
     S.style += pts; addScore(pts);
     S.texts.push({ s: TRICKS[tk.key].name + " " + trickLabel(tk) + " +" + pts, x: sx, y: syy - R() * 2.2, life: 1.2, size: 19, c: "#ffc928" });
@@ -2108,7 +2318,7 @@ svg { display: block; }
     S.mult = Math.min(5, S.mult + 1); S.lastTrick = S.t;
     setMult(true);
     burst(sx, syy, reduce ? 6 : 18, curSkin().f.concat(["#ffc928"]));
-    beep(660, 0.1, "triangle", 0.15); setTimeout(() => beep(990, 0.14, "triangle", 0.15), 90); buzz(20);
+    SND.bank(S.combo); buzz(20);
     return true;
   }
   function landTrick() {
@@ -2164,7 +2374,7 @@ svg { display: block; }
     el.classList.add("hit"); setTimeout(() => el.classList.remove("hit"), 140);
     const sx = S.x - S.camX;
     burst(sx + (zone === 0 ? -8 : zone === 2 ? 8 : 0), S.y - S.camY + R() * 0.6, reduce ? 3 : 7, curSkin().f, zone === 0 ? 1 : zone === 2 ? -1 : 0);
-    beep([480, 560, 680][zone], 0.08, "triangle", 0.13); buzz(8);
+    SND.kick(zone); buzz(8);
   }
   // aim: -1 (left edge) .. 0 (middle) .. +1 (right edge). The kick changes smoothly with where you touch, like moving a mouse.
   const aimOf = (clientX) => {
@@ -2206,7 +2416,7 @@ svg { display: block; }
     if ((e.code === "KeyP" || e.code === "Escape") && live()) { e.preventDefault(); pauseGame(); return; }
     if ((e.code === "KeyP" || e.code === "Escape") && S.mode === "paused") { e.preventDefault(); resumeGame(); return; }
     if (e.code in map && live()) { e.preventDefault(); if (!e.repeat) press(map[e.code]); }
-    else if (e.code === "Enter" && S.mode === "over" && S.run.kind !== "online") { e.preventDefault(); startGame(); }
+    else if (e.code === "Enter" && S.mode === "over" && S.run.kind !== "online") { e.preventDefault(); if (!e.repeat && !overLocked()) $("again").click(); }
   });
 
   // ---------- simulation (fixed 240 Hz) ----------
@@ -2299,11 +2509,11 @@ svg { display: block; }
       if (T.kind === "spin") {
         tk.ang += T.spin * h;
         const turns = Math.floor(Math.abs(tk.ang) / (Math.PI * 2));
-        if (turns > tk.turns) { tk.turns = turns; beep(500 + turns * 120, 0.08, "sine", 0.1); }
+        if (turns > tk.turns) { tk.turns = turns; SND.turn(turns); }
       } else if (T.kind === "whip") {
         tk.ang = Math.sin(tk.time * 13) * 1.15;
         const side = Math.sign(Math.sin(tk.time * 13));
-        if (side !== 0 && side !== tk.lastSide) { if (tk.lastSide !== 0) { tk.swings++; beep(420 + (tk.swings % 4) * 60, 0.05, "square", 0.05); } tk.lastSide = side; }
+        if (side !== 0 && side !== tk.lastSide) { if (tk.lastSide !== 0) { tk.swings++; SND.whip(); } tk.lastSide = side; }
       } else {
         tk.ang = Math.sin(tk.time * 3) * 0.15;
         if (S.vy > 0.35 * U) S.vy = 0.35 * U;
@@ -2364,9 +2574,9 @@ svg { display: block; }
         const shaved = (o.minRoom ?? 1e9) < 9;
         const sx = S.x - S.camX;
         addScore(10 + (centred ? 5 : 0) + (shaved ? 10 : 0));
-        if (shaved) { S.style += 10; S.texts.push({ s: L("Sıyırdın! +10"), x: sx, y: S.y + r * 2.4, life: 1, size: 18, c: "#ff4f7b" }); beep(1300, 0.1, "square", 0.07, 0.7); }
-        if (centred) { S.perfect++; S.texts.push({ s: L("Tam ortadan +5"), x: sx, y: S.y - r * 1.8, life: 1, size: 18, c: "#ffc928" }); beep(940, 0.12, "sine", 0.15); }
-        else if (!shaved) beep(720, 0.06, "sine", 0.1);
+        if (shaved) { S.style += 10; S.texts.push({ s: L("Sıyırdın! +10"), x: sx, y: S.y + r * 2.4, life: 1, size: 18, c: "#ff4f7b" }); SND.shave(); }
+        if (centred) { S.perfect++; S.texts.push({ s: L("Tam ortadan +5"), x: sx, y: S.y - r * 1.8, life: 1, size: 18, c: "#ffc928" }); SND.centre(); }
+        else if (!shaved) SND.gate(S.gates);
         if (S.gates === 4) banner(L("Hareketli boşluklar!"));
         if (S.gates === 9) banner(L("Yüksek duvarlar!"));
         if (S.gates === 14) banner(L("Tüneller!"));
@@ -2381,7 +2591,7 @@ svg { display: block; }
         S.got++;
         $("hudCoins").textContent = S.got * 2;
         burst(f.x - S.camX, f.y, reduce ? 4 : 10, ["#ffc928", PAPER, "#e22511"]);
-        beep(1180, 0.07, "square", 0.06, 1.3);
+        SND.feather();
       }
     }
     if (S.y + r * 0.7 >= groundY) return crash();
@@ -2393,14 +2603,14 @@ svg { display: block; }
     S.sqv = -6;
     const mr = Math.min(W * 0.11, 46);
     burst(W / 2, S.y + mr * 0.9, reduce ? 3 : tap ? 14 : 6, curSkin().f.concat(["#ffffff"]));
-    if (tap) { beep(560, 0.08, "triangle", 0.12); buzz(8); }
+    if (tap) { SND.home(); buzz(8); }
   }
   function timeUp() {
     S.deathT = S.rt;
     if (S.trick) landTrick();
     S.holding = false; touches.clear();
     S.mode = "done"; S.timeUp = true;
-    banner(L("Süre doldu!")); beep(880, 0.2, "triangle", 0.12, 1);
+    banner(L("Süre doldu!")); SND.time();
     setTimeout(showOver, 700);
   }
   function crash() {
@@ -2411,7 +2621,7 @@ svg { display: block; }
     S.mode = "dying"; S.shake = 14; S.slow = 0.35; S.sqv = 10;
     S.av += (Math.random() < 0.5 ? -1 : 1) * 14;
     burst(S.x - S.camX, S.y - S.camY, reduce ? 8 : 22, curSkin().f.concat([PAPER]));
-    beep(200, 0.4, "sawtooth", 0.12, 0.5); buzz([40, 40, 90]);
+    SND.crash(); buzz([40, 40, 90]);
     setTimeout(() => { S.slow = 1; }, 450);
     if (S.run.kind === "online") { setTimeout(() => { if (S.mode === "dying" && S.run.kind === "online") respawn(); }, 950); return; }
     setTimeout(showOver, 950);
@@ -2589,7 +2799,7 @@ svg { display: block; }
     $("score").textContent = "0"; $("hudBest").textContent = S.run.kind === "dikey" ? vbest : best; $("hudCoins").textContent = "0"; $("hudMult").textContent = "x1"; $("trick").hidden = true;
     $("home").hidden = true; $("over").hidden = true; $("pause").hidden = true; $("hud").hidden = false; $("ready").hidden = false;
     touches.clear();
-    beep(660, 0.1);
+    SES.play("game"); SES.level(0.2); SND.start();
   }
   function paintCdown(rem, total) {
     const sec = Math.ceil(rem), cd = $("cdown");
@@ -2597,11 +2807,13 @@ svg { display: block; }
     if (sec !== S.cdLast) {
       S.cdLast = sec; $("cdNum").textContent = sec;
       const warn = sec <= 3 && S.mode === "play";
-      cd.classList.remove("warn"); if (warn) { void cd.offsetWidth; cd.classList.add("warn"); if (sec > 0) beep(sec === 1 ? 990 : 760, 0.09, "square", 0.08, 1); }
+      cd.classList.remove("warn"); if (warn) { void cd.offsetWidth; cd.classList.add("warn"); if (sec > 0) SND.count(sec === 1); }
     }
     $("cdBar").style.width = (rem / total * 100).toFixed(1) + "%";
   }
   function updateRaceHud() {
+    // the band follows the streak: the agogo joins first, then the laughing cuica
+    if (S.mode === "play") SES.level(0.2 + S.gates * 0.02 + (S.combo || 0) * 0.14);
     const rc = $("raceChip"), tc = $("timeChip"), run = S.run || {};
     const C = run.ch && CH[run.ch];
     let race = "", time = "";
@@ -2611,7 +2823,7 @@ svg { display: block; }
       if (C.time) paintCdown(Math.max(0, C.time - S.rt), C.time);
     } else if (S.bots) {
       const fly = S.bots.filter((B) => !B.dead).length;
-      race = L("SÜRE <b>") + S.rt.toFixed(1) + "</b> sn · " + fly + L("/3 bot uçuyor");
+      race = L("SÜRE <b>") + S.rt.toFixed(1) + "</b>" + L(" sn") + " · " + fly + L("/3 bot uçuyor");
     } else if (run.kind === "dikey") race = L("YÜKSEKLİK <b>") + Math.round(S.climb / U * 10) + "</b> m";
     else if (S.gh) { const g = ghostAt(S.gh, S.rt); race = "HAYALET <b>" + (g ? g.gates : 0) + "</b> / " + S.gh.gates + L(" direk"); }
     else if (run.kind === "online") {
@@ -2630,7 +2842,7 @@ svg { display: block; }
   }
   function pauseGame() {
     if (!live() || (S.run && S.run.kind === "online")) return;
-    S.resumeMode = S.mode; S.mode = "paused";
+    S.resumeMode = S.mode; S.mode = "paused"; SES.level(0);
     if (S.trick) { S.trick = null; $("trick").hidden = true; }
     S.holding = false; touches.clear();
     $("pScore").textContent = S.score; $("pause").hidden = false;
@@ -2640,7 +2852,7 @@ svg { display: block; }
     if (S.mode !== "paused") return;
     S.mode = S.resumeMode || "play"; $("pause").hidden = true;
   }
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { pauseGame(); try { ac && ac.suspend(); } catch {} } else { try { ac && settings.sound && ac.resume(); } catch {} } });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pauseGame(); });   // the sound engine goes quiet by itself
   S.run = { kind: "classic" }; S.rt = 0; S.spawned = 0;
 
   const purchasable = () => [...SKINS.map((it) => ["skin", it]), ...SCENES.map((it) => ["scene", it]), ...PIPES.map((it) => ["pipe", it])].filter(([, it]) => !isOwned(it) && it.price != null);
@@ -2742,9 +2954,15 @@ svg { display: block; }
     $("oDouble").querySelector("span").textContent = RW.double.multiplier === 2 ? L("Tüyleri 2 katına çıkar") : L("Tüyleri {n} katına çıkar").replace("{n}", RW.double.multiplier);
     $("oAds").hidden = $("oRevive").hidden && $("oDouble").hidden;
     $("hud").hidden = true; $("over").hidden = false;
-    if (fresh.length) jingle();
+    SES.level(0);
+    if (fresh.length || title.classList.contains("gold")) SND.win(); else SND.lose();
+    lockOver();
     $("again").focus({ preventScroll: true });
   }
+  // the player is still tapping when the result comes up: for 1 s the taps fall on nothing
+  function lockOver() { ADS.lockUntil = performance.now() + 1000; $("over").classList.add("wait"); setTimeout(() => { if (performance.now() >= ADS.lockUntil - 5) $("over").classList.remove("wait"); }, 1000); }
+  const overLocked = () => performance.now() < ADS.lockUntil - 5;
+  $("over").addEventListener("click", (e) => { if (overLocked()) { e.preventDefault(); e.stopPropagation(); } }, true);
   function rankRows(rows, append) {
     const el = $("oRank"); if (!append) el.innerHTML = "";
     rows.forEach((r, i) => {
@@ -2766,7 +2984,7 @@ svg { display: block; }
     S.mode = "menu"; S.trick = null; S.obs = []; S.feathers = []; S.trail = []; S.parts = []; S.texts = [];
     S.y = H * 0.5;
     $("over").hidden = true; $("pause").hidden = true; $("hud").hidden = true; $("home").hidden = false;
-    refreshHome(); adScreen("menu");
+    refreshHome(); adScreen("menu"); SES.play("menu"); SES.level(0.4);
   }
   function refreshHome() {
     $("hBest").textContent = best; $("hCoins").textContent = fmt(coins); $("sCoins").textContent = fmt(coins);
@@ -2774,7 +2992,7 @@ svg { display: block; }
     $("dotSkin").hidden = !can(SKINS); $("dotScene").hidden = !can(SCENES); $("dotPipe").hidden = !can(PIPES);
     S.menuY = sheetOpen ? 0.2 : 0.5;
   }
-  $("play").addEventListener("click", () => { beep(600, 0.05); openSheet("mode"); });
+  $("play").addEventListener("click", () => { SND.tap(); openSheet("mode"); });
   $("again").addEventListener("click", () => { if (S.run.kind === "online") netRematch(); else leaveOver(() => startGame()); });
 
   // ---------- ads ----------
@@ -2791,15 +3009,16 @@ svg { display: block; }
       double: { enabled: true, multiplier: 2, minEarned: 5 }  // feathers earned in the run x multiplier
     }
   };
-  const ADS = { runs: 0, lastInterRun: 0, lastInter: Date.now(), busy: false };
+  const ADS = { runs: 0, lastInterRun: 0, lastInter: Date.now(), busy: false, lockUntil: 0 };
   function adScreen(name) { try { if (window.FlixAds) FlixAds.setScreen(name); } catch {} }
   function houseAd(sec) {
     return new Promise((res) => {
       const m = $("houseAd"), b = $("hadClose"); let n = sec;
       const label = () => { b.textContent = n > 0 ? L("Kapat") + " · " + n : L("Kapat"); b.disabled = n > 0; };
       m.hidden = false; label();
+      SES.hush(true);
       const t = setInterval(() => { n--; label(); if (n <= 0) clearInterval(t); }, 1000);
-      b.onclick = () => { if (b.disabled) return; m.hidden = true; res(true); };
+      b.onclick = () => { if (b.disabled) return; m.hidden = true; SES.hush(false); res(true); };
     });
   }
   $("hadGo").addEventListener("click", () => { try { window.open("https://www.flixtoysofficial.com", "_blank", "noopener"); } catch {} });
@@ -2833,7 +3052,7 @@ svg { display: block; }
     const b = S.earned * (AD_CFG.reward.double.multiplier - 1); S.doubled = true; S.adBonus = (S.adBonus || 0) + b; coins += b; store.set("fku2.coins", coins);
     S.earned += b; S.earnNote += ", " + b + L(" reklamdan"); paintEarn();
     $("oDouble").hidden = true; $("oAds").hidden = $("oRevive").hidden;
-    jingle(); buzz(30); refreshHome();
+    SND.win(); buzz(30); refreshHome();
   }));
   $("oRevive").addEventListener("click", () => withAd(revive));
   function revive() {
@@ -2870,8 +3089,17 @@ svg { display: block; }
   $("oShop").addEventListener("click", () => { const k = S.overShop; if (k === "online") netLeave(); leaveOver(() => { toMenu(); openSheet(k); }); });
   $("pauseBtn").addEventListener("click", pauseGame);
   $("resume").addEventListener("click", resumeGame);
-  $("restart").addEventListener("click", () => startGame());
-  $("quit").addEventListener("click", toMenu);
+  // leaving a run from the pause screen: the feathers and a new record of that run are kept
+  function bankRun() {
+    if (S.mode !== "paused") return;
+    const C = S.run.ch, earned = S.got * 2 + Math.floor(S.score / 10);
+    if (earned > S.paid) { coins += earned - S.paid; S.paid = earned; store.set("fku2.coins", coins); }
+    if (C) return;
+    if (S.run.kind === "dikey") { if (S.score > vbest) { vbest = S.score; store.set("fku4.vbest", vbest); } }
+    else if (S.score > best) { best = S.score; store.set("fku3.best", best); for (const it of [...SKINS, ...SCENES]) if (isOwned(it)) owned.add(it.id); saveOwned(); }
+  }
+  $("restart").addEventListener("click", () => { bankRun(); startGame(); });
+  $("quit").addEventListener("click", () => { bankRun(); toMenu(); });
 
   // ---------- sheets: Dolap / Sahneler / Nasıl / Ayarlar ----------
   let sheetOpen = null, sel = null, thumbsDirty = true;
@@ -2917,7 +3145,7 @@ svg { display: block; }
       b.querySelector(".st").innerHTML = (st.price ? '<svg viewBox="0 0 24 24">' + featherSvg + "</svg>" : "") + st.label;
       if (!isOwned(it)) b.insertAdjacentHTML("beforeend", '<span class="lock">' + lockSvg + "</span>");
       if (it.id === curOf(kind)) b.insertAdjacentHTML("beforeend", '<span class="inuse">SEÇİLİ</span>');
-      b.addEventListener("click", () => { pick(kind, it); beep(740, 0.05, "triangle", 0.1); });
+      b.addEventListener("click", () => { pick(kind, it); SND.pick(); });
       grid.appendChild(b);
     });
   }
@@ -2978,7 +3206,7 @@ svg { display: block; }
       if (st.buy) {
         coins -= it.price; store.set("fku2.coins", coins);
         owned.add(it.id); saveOwned(); equip(kind, it);
-        jingle(); buzz(30);
+        SND.win(); buzz(30);
         burst(W / 2, H * S.menuY, reduce ? 10 : 40, ["#ffc928", "#e22511", "#ff4f7b", "#12a594", PAPER, "#2e6bff"]);
       } else if (!st.disabled) equip(kind, it);
       refreshHome(); buildGrid(kind); updateFoot(kind, it);
@@ -3022,15 +3250,16 @@ svg { display: block; }
     $("sheet").hidden = true;
     if (!silent) { $("home").hidden = false; refreshHome(); }
   }
-  document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => { beep(600, 0.05); openSheet(b.dataset.open); }));
-  $("logoBtn").addEventListener("click", () => { const b = $("logoBtn"); b.classList.remove("kick"); void b.offsetWidth; b.classList.add("kick"); beep(560, 0.08, "triangle", 0.12); setTimeout(() => beep(840, 0.1, "triangle", 0.1), 120); buzz(10); });
+  document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => { SND.tap(); openSheet(b.dataset.open); }));
+  $("logoBtn").addEventListener("click", () => { const b = $("logoBtn"); b.classList.remove("kick"); void b.offsetWidth; b.classList.add("kick"); SND.home(); buzz(10); });
   $("openSettings").addEventListener("click", () => openSheet("set"));
   $("sheetBack").addEventListener("click", () => { const D = sheetOpen && SHEETS[sheetOpen]; if (D && D.back) { openSheet(D.back); return; } closeSheet(false); });
   // legal / about pages (from Ayarlar): back returns to Ayarlar, links open in the browser
-  document.querySelectorAll("[data-legal]").forEach((b) => b.addEventListener("click", () => { beep(600, 0.05); openSheet(b.dataset.legal); $("sheet").querySelector(".sheet-body").scrollTop = 0; }));
+  document.querySelectorAll("[data-legal]").forEach((b) => b.addEventListener("click", () => { SND.tap(); openSheet(b.dataset.legal); $("sheet").querySelector(".sheet-body").scrollTop = 0; }));
   document.querySelectorAll(".legal .ext").forEach((a) => { a.setAttribute("role", "link"); a.tabIndex = 0; const go = () => { try { window.open(a.dataset.url, "_blank", "noopener"); } catch {} }; a.addEventListener("click", go); a.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }); });
-  const syncToggles = () => { $("tSound").setAttribute("aria-pressed", String(settings.sound)); $("tVibe").setAttribute("aria-pressed", String(settings.vibe)); };
-  $("tSound").addEventListener("click", () => { settings.sound = !settings.sound; store.set("fku4.settings", settings); syncToggles(); beep(700, 0.06); });
+  const syncToggles = () => { $("tSound").setAttribute("aria-pressed", String(settings.sound)); $("tMusic").setAttribute("aria-pressed", String(settings.music)); $("tVibe").setAttribute("aria-pressed", String(settings.vibe)); };
+  $("tSound").addEventListener("click", () => { settings.sound = !settings.sound; store.set("fku4.settings", settings); SES.setSound(settings.sound); syncToggles(); SND.tap(); });
+  $("tMusic").addEventListener("click", () => { settings.music = !settings.music; store.set("fku4.settings", settings); SES.setMusic(settings.music); syncToggles(); SND.tap(); });
   $("tVibe").addEventListener("click", () => { settings.vibe = !settings.vibe; store.set("fku4.settings", settings); syncToggles(); buzz(25); });
   syncToggles();
   document.querySelectorAll("#langSeg button").forEach((b) => {
@@ -3086,8 +3315,7 @@ svg { display: block; }
       seg.appendChild(sb);
     }
     bot.appendChild(seg); race.appendChild(bot);
-    if (!OL) race.appendChild(modeRow(ICONS.online, L("Online oyna"), L("Online yarış yakında geliyor"), '<span class="go">' + L("Yakında") + '</span>', null, true));
-    else race.appendChild(modeRow(ICONS.online, L("Online oyna"), L("Hızlı eşleşme ya da arkadaşınla özel oda, 60 saniyelik maç"), '<span class="go">AÇ</span>', () => openSheet("online")));
+    if (OL) race.appendChild(modeRow(ICONS.online, L("Online oyna"), L("Hızlı eşleşme ya da arkadaşınla özel oda, 60 saniyelik maç"), '<span class="go">AÇ</span>', () => openSheet("online")));
 
     const ch = sec("s-ch", L("Meydan okumalar"), L("Yıldız başına ") + STAR_REWARD + L(" tüy"));
     const g = document.createElement("div"); g.className = "chgrid"; ch.appendChild(g);
@@ -3127,7 +3355,7 @@ svg { display: block; }
   }
   $("buyNo").addEventListener("click", () => { buying = null; $("buyModal").hidden = true; });
   function bought(fn) {
-    fn(); jingle(); buzz(30); burst(W / 2, H * 0.3, reduce ? 10 : 50, ["#ffc20e", "#e22511", "#ff4f7b", PAPER, "#2e6bff"]);
+    fn(); SND.win(); buzz(30); burst(W / 2, H * 0.3, reduce ? 10 : 50, ["#ffc20e", "#e22511", "#ff4f7b", PAPER, "#2e6bff"]);
     refreshHome(); if (sheetOpen === "store") buildStore();
   }
   $("buyYes").addEventListener("click", () => {
@@ -3162,7 +3390,7 @@ svg { display: block; }
     else if (pid === "kickup_noads_v2") grantNoAds();
     else { const pk = PACKS.find((p) => p.pid === pid); if (!pk) return false; addCoins(pk.n); }
     if (tx) { seen.push(tx); store.set("fku4.tx", seen.slice(-300)); }
-    if (awaitingApproval.delete(pid)) { toast(L("Satın alma onaylandı.")); jingle(); }
+    if (awaitingApproval.delete(pid)) { toast(L("Satın alma onaylandı.")); SND.win(); }
     refreshHome(); if (sheetOpen === "store") buildStore(); return true;
   };
   if (NATIVE_APP) {
@@ -3213,9 +3441,9 @@ svg { display: block; }
     const rs = document.createElement("button"); rs.className = "restore"; rs.textContent = L("Satın alımları geri yükle");
     rs.addEventListener("click", restorePurchases);
     el.appendChild(rs);
-    const fine = document.createElement("p"); fine.className = "fine"; fine.textContent = window.FlixNative ? L("Ödemeler Apple hesabın üzerinden yapılır.") : L("Test sürümü: gerçek ödeme alınmaz, butona basınca tüyler hemen eklenir. App Store sürümünde ödeme Apple üzerinden yapılacak."); el.appendChild(fine);
+    const fine = document.createElement("p"); fine.className = "fine"; fine.textContent = window.FlixNative ? (window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() === "android" ? L("Ödemeler Google Play hesabın üzerinden yapılır.") : L("Ödemeler Apple hesabın üzerinden yapılır.")) : L("Test sürümü: gerçek ödeme alınmaz, butona basınca tüyler hemen eklenir. App Store sürümünde ödeme Apple üzerinden yapılacak."); el.appendChild(fine);
   }
-  $("openStore").addEventListener("click", () => { beep(600, 0.05); openSheet("store"); });
+  $("openStore").addEventListener("click", () => { SND.tap(); openSheet("store"); });
   // "Restore purchases" (App Store rule for non-consumables): in the store and in Settings (app only)
   let restoring = false;
   function restorePurchases() {
@@ -3223,7 +3451,7 @@ svg { display: block; }
     if (restoring) return; restoring = true;
     FlixNative.restore().then((ids) => { ids = ids || []; if (ids.includes("kickup_starter_v2")) grantStarter(); if (ids.includes("kickup_noads_v2")) grantNoAds(); toast(ids.length ? L("Satın alımlar geri yüklendi.") : L("Geri yüklenecek bir satın alım bulunamadı.")); refreshHome(); if (sheetOpen === "store") buildStore(); }, () => toast(L("Mağazaya şu an ulaşılamıyor."))).finally(() => { restoring = false; });
   }
-  if (NATIVE_APP) { $("restoreRow").style.display = ""; $("restoreRow").addEventListener("click", () => { beep(600, 0.05); restorePurchases(); }); }
+  if (NATIVE_APP) { $("restoreRow").style.display = ""; $("restoreRow").addEventListener("click", () => { SND.tap(); restorePurchases(); }); }
   // "Privacy Options" (Google UMP, app only): change or withdraw ad consent. Shown only when Google says it is
   // required (EEA / UK / CH); ads.js fires 'flixprivacy' once the consent status is known or changes.
   function syncPrivacyRow() {
@@ -3234,7 +3462,7 @@ svg { display: block; }
     window.addEventListener("flixprivacy", syncPrivacyRow); syncPrivacyRow();
     $("privacyRow").addEventListener("click", () => {
       const A = window.FlixAds, b = $("privacyRow"); if (!A || !A.showPrivacyOptions || b.disabled) return;
-      beep(600, 0.05); b.disabled = true;
+      SND.tap(); b.disabled = true;
       Promise.resolve(A.showPrivacyOptions()).then(() => { b.disabled = false; syncPrivacyRow(); }, () => { b.disabled = false; });
     });
   }
@@ -3249,7 +3477,7 @@ svg { display: block; }
   const inMatch = () => S.run && S.run.kind === "online" && S.mode !== "over" && S.mode !== "menu";
   const meId = () => (OL && OL.me ? OL.me.id : null);
   $("playOnline").hidden = !OL;
-  $("playOnline").addEventListener("click", () => { beep(600, 0.05); openSheet("online"); });
+  $("playOnline").addEventListener("click", () => { SND.tap(); openSheet("online"); });
 
   function netStatusText() {
     const st = OL ? OL.status : "offline";
@@ -3342,7 +3570,7 @@ svg { display: block; }
     if (S.trick) landTrick();
     S.holding = false; touches.clear();
     S.mode = "done"; S.timeUp = true; $("ready").hidden = true;
-    banner(text); beep(880, 0.2, "triangle", 0.12, 1);
+    banner(text); SND.time();
     clearTimeout(net.endWait);
     if (net.result || now) setTimeout(() => { if (S.mode === "done") showOver(); }, 700);
     else net.endWait = setTimeout(() => { if (S.mode === "done") showOver(); }, 6000);
@@ -3401,7 +3629,7 @@ svg { display: block; }
       const me = room.players.find((p) => p.id === meId()) || {};
       if (room.players.length < 2) msg(L("Rakip bekleniyor. Arkadaşın Online oyna > Oda koduyla katıl'dan bu kodu girsin."));
       if (room.state === "lobby") {
-        btn(me.ready ? "alt" : "", me.ready ? L("Hazırım ✓ (iptal)") : L("Hazırım"), () => { OL.ready(!me.ready); beep(600, 0.05); });
+        btn(me.ready ? "alt" : "", me.ready ? L("Hazırım ✓ (iptal)") : L("Hazırım"), () => { OL.ready(!me.ready); SND.tap(); });
         msg(L("İkiniz de hazır olunca maç 3 saniye içinde başlar. 60 saniyede en çok puanı yapan kazanır, düşersen kaldığın yerden devam edersin."));
       }
       if (net.status) msg(net.status);
@@ -3446,7 +3674,7 @@ svg { display: block; }
     HF.av += (Math.random() < 0.5 ? -1 : 1) * (tap ? 15 : 4 + Math.random() * 6); HF.sqv = -6;
     const sk = byId(SKINS, skinId), r = hfR();
     for (let i = 0; i < (reduce ? 3 : tap ? 14 : 6); i++) { const a = Math.PI + Math.random() * Math.PI, v = 60 + Math.random() * 140; HF.parts.push({ x: HF.w / 2, y: HF.y + r * 0.8, vx: Math.cos(a) * v, vy: Math.sin(a) * v, s: 1.6 + Math.random() * 2.4, c: sk.f[i % sk.f.length], life: 1 }); }
-    if (tap) { beep(560, 0.08, "triangle", 0.12); buzz(8); }
+    if (tap) { SND.home(); buzz(8); }
   }
   hf.addEventListener("pointerdown", (e) => { e.preventDefault(); hfKick(true); });
   function drawHomeFlix(dt) {
@@ -3492,7 +3720,7 @@ svg { display: block; }
     if (S.run && S.run.goAt && S.mode === "ready") {
       const left = (S.run.goAt - Date.now()) / 1000;
       const txt = left > 0 ? String(Math.ceil(left)) : L("BAŞLA!");
-      if ($("readyText").textContent !== txt) { $("readyText").textContent = txt; beep(left > 0 ? 520 : 880, 0.1, "triangle", 0.1, 1); }
+      if ($("readyText").textContent !== txt) { $("readyText").textContent = txt; if (left > 0) SND.count(false); else SND.go(); }
       if (left <= 0) { S.mode = "play"; S.vy = -0.6 * U; $("ready").hidden = true; }
     }
     if (S.run && S.run.kind === "online") netFrame();
