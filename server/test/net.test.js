@@ -39,3 +39,28 @@ test('/net documents, rooms and path routing', async () => {
     await assert.rejects(new Promise((res, rej) => { const w = new WebSocket(`ws://127.0.0.1:${app.port}/nope`); w.on('open', res); w.on('error', rej); }));
   } finally { await app.close(); }
 });
+
+test('Budget Wars: live messages, Arena rules and app origins', async () => {
+  const app = await start({ port: 0, logLevel: 'silent', allowedOrigins: ['https://example.test'] });
+  try {
+    const a = await client(app.port), b = await client(app.port);
+    const pa = (await a.call('hello', { uid: 'aaaaaaaa1' })).pid, pb = (await b.call('hello', { uid: 'bbbbbbbb2' })).pid;
+    assert.notStrictEqual(pa, pb); assert.ok(!pa.includes('aaaaaaaa1'));
+    await a.call('join', { room: 'bb-abcd' }); const jb = await b.call('join', { room: 'bb-abcd' });
+    assert.ok(!JSON.stringify(jb).includes('aaaaaaaa1'), 'the private id is not shown to the rival');
+    await a.call('emit', { room: 'bb-abcd', topic: 'act', data: { t: 'hello' } }); await wait(50);
+    assert.deepStrictEqual(b.events.filter((e) => e.ev === 'msg').map((e) => e.data), [{ t: 'hello' }]);
+    await b.call('csub', { coll: 'duels', sid: 'c-duels' });
+    const side = { name: '<b>Ayse', owned: ['dbl'], paid: { dbl: 3 }, total: 9 };
+    assert.ok((await a.call('cset', { coll: 'duels', key: 'duel0001', data: { cat: 'burger', budget: 20, a: side, b: side, t: Date.now() } })).ok);
+    await wait(50); const d = b.events.filter((e) => e.ev === 'coll').pop().set[0][1];
+    assert.strictEqual(d.by, pa); assert.strictEqual(d.a.name, 'bAyse');
+    assert.ok((await a.call('cset', { coll: 'votes', key: 'duel0001_' + pa, data: { d: 'duel0001', p: 'a' } })).error, 'no vote for the own duel');
+    assert.ok((await b.call('cset', { coll: 'votes', key: 'duel0001_' + pa, data: { d: 'duel0001', p: 'a' } })).error, 'no vote in another name');
+    assert.ok((await b.call('cset', { coll: 'votes', key: 'duel0001_' + pb, data: { d: 'duel0001', p: 'a', w: 50 } })).ok);
+    assert.ok((await b.call('cget', { coll: 'reports', key: 'x' })).error);
+    a.ws.close(); b.ws.close();
+    for (const origin of ['https://localhost', 'capacitor://localhost']) await new Promise((res, rej) => { const w = new WebSocket(`ws://127.0.0.1:${app.port}/net`, { origin }); w.on('open', () => { w.close(); res(); }); w.on('error', rej); });
+    await assert.rejects(new Promise((res, rej) => { const w = new WebSocket(`ws://127.0.0.1:${app.port}/net`, { origin: 'https://evil.test' }); w.on('open', res); w.on('error', rej); }));
+  } finally { await app.close(); }
+});

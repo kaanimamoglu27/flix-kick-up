@@ -6,12 +6,16 @@ const { WebSocketServer } = require('ws');
 const { Hub } = require('./game');
 const net = require('./net');
 
+// Pages of the FLIX apps themselves: iOS (capacitor://localhost) and Android (https://localhost). Always allowed, so a
+// missing entry in ALLOWED_ORIGINS cannot lock every Android player out of online play.
+const APP_ORIGINS = ['capacitor://localhost', 'https://localhost'];
+
 function start(overrides = {}) {
   const cfg = { ...require('./config'), ...overrides };
   const log = cfg.logLevel === 'silent' ? () => {} : (...a) => console.log(new Date().toISOString(), ...a);
   const hub = new Hub(cfg, log);
   const started = Date.now();
-  const originOk = (o) => cfg.allowedOrigins.includes('*') || !o || cfg.allowedOrigins.includes(o);
+  const originOk = (o) => APP_ORIGINS.includes(o) || cfg.allowedOrigins.includes('*') || !o || cfg.allowedOrigins.includes(o);
 
   const server = http.createServer((req, res) => {
     const origin = req.headers.origin;
