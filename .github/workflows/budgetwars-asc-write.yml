@@ -1,0 +1,27 @@
+# Budget Wars: App Store Connect mağaza sayfası (metinler 6 dil, 6,9" ekran görüntüleri, inceleme notu).
+# Kod ve metinler kaanimamoglu27/budget-brawl main dalından gelir. Beyan, fiyat, yayın ayarı değiştirmez; incelemeye göndermez.
+# Dala push: metin ve görselleri yazar, sonra tekrar okur.
+name: 'Budget Wars: App Store Connect sayfası (yaz)'
+on:
+  push:
+    branches: ['budget-wars-asc']
+  workflow_dispatch:
+jobs:
+  asc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kaanimamoglu27/budget-brawl
+          ref: main
+      - run: pip install -q pyjwt cryptography
+      - name: App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          MODE: write
+        run: |
+          [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ] || { echo "::error::App Store Connect secret'ları eksik"; exit 1; }
+          python3 app/tools/asc_listing.py "$MODE"
